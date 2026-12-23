@@ -220,7 +220,11 @@ class TestSparseControl:
         assert abs(estimate.extinction.mean()) < 1e-8
         # Sources that need the unmeasured color get no estimate
         full = Photometry({**mags, "Ks": np.full(n, 14.2)}, errs, law)
-        mixed = full.nicer(control, control_method=control_method)
+        if control_method == "sample":
+            mixed = full.nicer(control)
+        else:
+            with pytest.warns(RuntimeWarning, match=r"\(J, H, Ks\): 400"):
+                mixed = full.nicer(control, control_method=control_method)
         assert np.isnan(mixed.extinction).all() and np.isnan(mixed.variance).all()
 
     def test_indefinite_covariance(self, rng):

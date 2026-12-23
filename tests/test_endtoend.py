@@ -21,6 +21,9 @@ class TestOrionPipeline:
         assert loaded.supports_adaptive == orion_model.supports_adaptive
         assert loaded.fit_info == pytest.approx(orion_model.fit_info)
         assert loaded.band_names == ("J", "H", "Ks")
+        np.testing.assert_array_equal(
+            loaded.control_projections, orion_model.control_projections
+        )
 
     def test_files_of_earlier_versions(self, orion_model, orion, tmp_path):
         """Models saved without the attributes added in 2.2 keep working."""
@@ -29,10 +32,11 @@ class TestOrionPipeline:
         path = str(tmp_path / "model.npz")
         orion_model.save(path)
         with np.load(path) as data:
-            old = {k: v for k, v in data.items() if k not in ("band_names",)}
+            new = ("band_names", "control_projections")
+            old = {k: v for k, v in data.items() if k not in new}
         np.savez(path, **old)
         loaded = IntrinsicColorModel.load(path)
-        assert loaded.band_names is None
+        assert loaded.band_names is None and loaded.control_projections is None
         np.testing.assert_array_equal(
             loaded.posterior(orion).mean(), orion_model.posterior(orion).mean()
         )
@@ -89,6 +93,22 @@ class TestOrionPipeline:
         post = orion_model.posterior(orion, adaptive=True)
         cat = post.discretize()
         assert np.isfinite(cat.extinction).sum() > 80000
+
+    def test_all_patterns_covered(self, orion_model, orion, control):
+        """The check of the detection patterns changes nothing here."""
+        import copy
+        import warnings
+
+        unchecked = copy.copy(orion_model)
+        unchecked.control_projections = None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            orion.nicer(control, control_method="deconvolved")
+            for adaptive in (False, True):
+                np.testing.assert_array_equal(
+                    orion_model.posterior(orion, adaptive=adaptive).mean(),
+                    unchecked.posterior(orion, adaptive=adaptive).mean(),
+                )
 
     def test_map_pipeline(self, orion_model, orion, tmp_path):
         cat = orion_model.posterior(orion).discretize()

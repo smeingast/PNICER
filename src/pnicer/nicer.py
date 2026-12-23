@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pnicer.linalg import batched_cholesky, solve_lower, solve_upper
-from pnicer.photometry import check_band_order
+from pnicer.photometry import check_band_order, covered_groups, stack_projections
 
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
@@ -83,17 +83,20 @@ def deconvolved_control_statistics(
     weights sources by their total variance, so it differs from the sample
     mean when color depends on the photometric error.
 
+    The values are arbitrary along directions that the control field does not
+    constrain: colors it never measures, and the covariance of colors that it
+    only measures for different sources. `nicer` leaves out the science
+    sources that need them; see `pnicer.photometry.covered_groups`.
+
     Returns
     -------
     color0 : ndarray, shape (D,)
     cov : ndarray, shape (D, D)
-        NaN for colors the control field does not measure.
     """
     from pnicer.xd import fit_xd
 
-    groups = control.pattern_groups(min_dim=1)
     result = fit_xd(
-        groups,
+        control.pattern_groups(min_dim=1),
         n_dim=control.n_colors,
         n_sources=control.n_sources,
         n_components=1,
@@ -107,15 +110,7 @@ def deconvolved_control_statistics(
             RuntimeWarning,
             stacklevel=3,
         )
-    color0, cov = result.means[0], result.covariances[0]
-    # Colors that no combination of the observed bands determines keep their
-    # arbitrary starting values in the fit
-    observed = np.vstack([group.projection for group in groups])
-    determined = np.linalg.pinv(observed) @ observed
-    unmeasured = np.abs(np.diag(determined) - 1.0) > 1e-8
-    color0[unmeasured] = np.nan
-    cov[unmeasured, :] = cov[:, unmeasured] = np.nan
-    return color0, cov
+    return result.means[0], result.covariances[0]
 
 
 def _check_basis(science: _ColorSpaceBase, control: _ColorSpaceBase) -> None:
@@ -168,7 +163,8 @@ def nicer(
         `deconvolved_control_statistics`).
 
     Sources that use a color without control statistics get no estimate
-    (NaN), even if their other colors have them.
+    (NaN), even if their other colors have them. For "deconvolved", this
+    includes combinations of colors that no control source covers.
 
     Returns
     -------
@@ -179,14 +175,14 @@ def nicer(
     if control_method not in ("sample", "deconvolved"):
         raise ValueError("control_method must be 'sample' or 'deconvolved'")
     ndim = science.n_colors
+    control_projections = None
     if control is not None:
         _check_basis(science, control)
-        statistics = (
-            control_field_statistics
-            if control_method == "sample"
-            else deconvolved_control_statistics
-        )
-        intrinsic_mean, intrinsic_cov = statistics(control)
+        if control_method == "sample":
+            intrinsic_mean, intrinsic_cov = control_field_statistics(control)
+        else:
+            intrinsic_mean, intrinsic_cov = deconvolved_control_statistics(control)
+            control_projections = stack_projections(control.pattern_groups())
     elif color0 is not None:
         intrinsic_mean = np.asarray(color0, dtype=np.float64).ravel()
         if intrinsic_mean.size != ndim:
@@ -222,7 +218,7 @@ def nicer(
         unavailable[:, None] | unavailable[None, :], 0.0, intrinsic_cov
     )
 
-    for group in science.pattern_groups(min_dim=min_dim):
+    for group in covered_groups(science, control_projections, min_dim, stacklevel=4):
         proj = group.projection
         if np.any(proj[:, unavailable] != 0):
             continue  # no estimate without control statistics

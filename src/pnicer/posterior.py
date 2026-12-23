@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from astropy.coordinates import SkyCoord
 
     from pnicer.catalog import ExtinctionCatalog
-    from pnicer.photometry import _ColorSpaceBase
+    from pnicer.photometry import PatternGroup, _ColorSpaceBase
 
 __all__ = ["ExtinctionPosterior", "PosteriorTerms", "component_terms"]
 
@@ -119,6 +119,7 @@ def component_terms(
     means: np.ndarray,
     covariances: np.ndarray,
     min_dim: int = 1,
+    groups: list[PatternGroup] | None = None,
 ) -> PosteriorTerms:
     """Compute the per-source, per-component posterior geometry.
 
@@ -129,7 +130,12 @@ def component_terms(
     covariances : ndarray, shape (K, D, D)
     min_dim : int
         Minimum observed color-space dimensionality per source.
+    groups : list of PatternGroup, optional
+        Pattern groups of `science` to evaluate instead of all with
+        `min_dim`. The terms of the other sources are NaN.
     """
+    if groups is None:
+        groups = science.pattern_groups(min_dim=min_dim)
     n_sources = science.n_sources
     n_components = means.shape[0]
     k_full = science.reddening_vector
@@ -140,7 +146,7 @@ def component_terms(
     c_quad = np.full((n_sources, n_components), np.nan)
     pattern_dim = np.zeros(n_sources, dtype=np.int64)
 
-    for group in science.pattern_groups(min_dim=min_dim):
+    for group in groups:
         proj = group.projection
         d = proj.shape[0]
         pattern_dim[group.indices] = d

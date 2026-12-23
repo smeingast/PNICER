@@ -15,7 +15,13 @@ import warnings
 import numpy as np
 
 from pnicer.completeness import CompletenessModel
-from pnicer.photometry import Photometry, _ColorSpaceBase, check_band_order
+from pnicer.photometry import (
+    Photometry,
+    _ColorSpaceBase,
+    check_band_order,
+    covered_groups,
+    stack_projections,
+)
 from pnicer.posterior import (
     ExtinctionPosterior,
     adaptive_log_weights,
@@ -46,6 +52,11 @@ class IntrinsicColorModel:
 
     Build with `fit` (or `Photometry.fit_intrinsic_colors`); apply with
     `posterior` (or `Photometry.pnicer`).
+
+    `control_projections` are the projections of the detection patterns in the
+    control field, zero-padded to shape (n, D, D). The mixture describes only
+    the combinations of colors they cover. Without them (None, also for models
+    saved before version 2.2), this is not checked.
     """
 
     def __init__(
@@ -62,6 +73,7 @@ class IntrinsicColorModel:
         control_observed: np.ndarray | None = None,
         band_extinction: np.ndarray | None = None,
         band_names: tuple[str, ...] | None = None,
+        control_projections: np.ndarray | None = None,
         fit_info: dict | None = None,
     ) -> None:
         self.weights = np.asarray(weights, dtype=np.float64)
@@ -80,6 +92,7 @@ class IntrinsicColorModel:
             raise ValueError(
                 f"{len(self.band_names)} band names do not match {self.n_colors} colors"
             )
+        self.control_projections = control_projections
         self.fit_info = fit_info or {}
 
     @property
@@ -241,6 +254,7 @@ class IntrinsicColorModel:
             control_observed=control_obs,
             band_extinction=band_ext,
             band_names=band_names,
+            control_projections=stack_projections(groups),
             fit_info={
                 "log_likelihood": result.log_likelihood,
                 "bic": result.bic,
@@ -407,12 +421,22 @@ class IntrinsicColorModel:
                 stacklevel=3,
             )
 
-    def _detection_patterns(self, science: _ColorSpaceBase, pattern_conditioned: bool):
+    def _science_terms(self, science: _ColorSpaceBase, min_dim: int):
+        """Posterior terms; NaN for sources the control field does not cover."""
+        groups = covered_groups(
+            science, self.control_projections, min_dim, stacklevel=4
+        )
+        return component_terms(science, self.means, self.covariances, groups=groups)
+
+    def _detection_patterns(
+        self, science: _ColorSpaceBase, terms, pattern_conditioned: bool
+    ):
         """Science sources grouped by detection pattern for the adaptive step.
 
         Returns (bands, indices) pairs; bands is a boolean band mask, or None
         for a single group using the unconditioned population weights (inputs
-        without band information, or ``pattern_conditioned=False``).
+        without band information, or ``pattern_conditioned=False``). Patterns
+        without an estimate in `terms` are left out.
         """
         observed = getattr(science, "observed_bands", None)
         everyone = [(None, np.arange(science.n_sources))]
@@ -427,9 +451,9 @@ class IntrinsicColorModel:
         groups = []
         for pattern in np.unique(code):
             bands = ((pattern >> np.arange(n_bands)) & 1).astype(bool)
-            if bands.sum() < 2:
-                continue  # no color, no estimate
-            groups.append((bands, np.flatnonzero(code == pattern)))
+            indices = np.flatnonzero(code == pattern)
+            if terms.pattern_dim[indices[0]] > 0:
+                groups.append((bands, indices))
         return groups
 
     def _pattern_weights(self, a_grid, floor, bands, **kwargs):
@@ -464,6 +488,10 @@ class IntrinsicColorModel:
         science_completeness: CompletenessModel | None = None,
     ) -> ExtinctionPosterior:
         """Compute extinction posteriors for a science field.
+
+        Sources observed in a combination of colors that no control source
+        covers (for magnitudes: in all its bands) get no estimate (NaN), and
+        a warning gives their number.
 
         Parameters
         ----------
@@ -505,7 +533,7 @@ class IntrinsicColorModel:
         ExtinctionPosterior
         """
         self._check_science(science)
-        terms = component_terms(science, self.means, self.covariances, min_dim=min_dim)
+        terms = self._science_terms(science, min_dim)
         if science_completeness is not None and not adaptive:
             raise ValueError("science_completeness requires adaptive=True")
         base_log_w = np.log(self.weights)
@@ -518,7 +546,7 @@ class IntrinsicColorModel:
             if not self.supports_adaptive:
                 # Raise the informative error before any grouping
                 self.weights_at_extinction(np.zeros(1), floor=floor)
-            patterns = self._detection_patterns(science, pattern_conditioned)
+            patterns = self._detection_patterns(science, terms, pattern_conditioned)
             # The population dims with the law that reddens the science field
             selection = {
                 "band_extinction": extinction_vector,
@@ -608,7 +636,7 @@ class IntrinsicColorModel:
         """
         self._check_science(science)
         a_grid = np.asarray(a_grid, dtype=np.float64)
-        terms = component_terms(science, self.means, self.covariances, min_dim=min_dim)
+        terms = self._science_terms(science, min_dim)
         if adaptive:
             if not self.supports_adaptive:
                 self.weights_at_extinction(np.zeros(1), floor=floor)
@@ -617,7 +645,9 @@ class IntrinsicColorModel:
                 "band_extinction": getattr(science, "extinction_vector", None),
                 "science_completeness": science_completeness,
             }
-            for bands, idx in self._detection_patterns(science, pattern_conditioned):
+            for bands, idx in self._detection_patterns(
+                science, terms, pattern_conditioned
+            ):
                 w_at_a = self._pattern_weights(a_grid, floor, bands, **selection)
                 log_pdf[idx] = terms.subset(idx).log_pdf_grid(
                     a_grid, np.log(w_at_a + 1e-300), grid_weights=True
@@ -654,6 +684,8 @@ class IntrinsicColorModel:
             payload["band_extinction"] = self.band_extinction
         if self.band_names is not None:
             payload["band_names"] = np.array(self.band_names)
+        if self.control_projections is not None:
+            payload["control_projections"] = self.control_projections
         if self.fit_info:
             payload["fit_info"] = np.array(
                 json.dumps(self.fit_info, default=_json_scalar)
@@ -702,6 +734,7 @@ class IntrinsicColorModel:
                     if "band_names" in data
                     else None
                 ),
+                control_projections=data.get("control_projections"),
                 fit_info=(
                     json.loads(str(data["fit_info"])) if "fit_info" in data else None
                 ),

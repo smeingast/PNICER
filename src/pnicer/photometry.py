@@ -10,6 +10,7 @@ Missing measurements are encoded as NaN throughout.
 from __future__ import annotations
 
 import itertools
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -211,7 +212,9 @@ class _ColorSpaceBase:
             single Gaussian with the errors of each source removed.
 
         Sources that use a color not measured in the control field get no
-        estimate (NaN), even if their other colors are measured there.
+        estimate (NaN), even if their other colors are measured there. For
+        "deconvolved", some control source must be observed in all bands of
+        a science source.
 
         Returns
         -------
@@ -294,6 +297,64 @@ class _ColorSpaceBase:
             fit_kwargs = {k: kwargs.pop(k) for k in fit_keys if k in kwargs}
             control = control.fit_intrinsic_colors(**fit_kwargs)
         return control.posterior(self, adaptive=adaptive, **kwargs)
+
+
+def stack_projections(groups: list[PatternGroup]) -> np.ndarray:
+    """Projections of pattern groups, zero-padded to one (n, D, D) array."""
+    n_dim = groups[0].projection.shape[1]
+    stack = np.zeros((len(groups), n_dim, n_dim))
+    for padded, group in zip(stack, groups, strict=True):
+        padded[: group.projection.shape[0]] = group.projection
+    return stack
+
+
+def covered_groups(
+    science: _ColorSpaceBase,
+    control_projections: np.ndarray | None,
+    min_dim: int = 1,
+    stacklevel: int = 3,
+) -> list[PatternGroup]:
+    """Pattern groups of `science` that the control field constrains.
+
+    A deconvolved fit describes a combination of colors only if some control
+    sources show all of them together: the means along unobserved directions
+    keep their starting values, and correlations between colors measured for
+    different sources are not determined. A science pattern is therefore used
+    if its projection lies in the row space of a single control projection.
+    For magnitudes: if some control source is observed in all its bands.
+
+    Parameters
+    ----------
+    science : Photometry or Colors
+    control_projections : ndarray, shape (n, D, D), optional
+        See `stack_projections`; without them, nothing is checked.
+    min_dim : int
+        See `pattern_groups`.
+    stacklevel : int
+        Of the warning about the sources left out.
+    """
+    groups = science.pattern_groups(min_dim=min_dim)
+    if control_projections is None:
+        return groups
+    # Orthogonal projectors onto the row spaces
+    spaces = np.linalg.pinv(control_projections) @ control_projections
+    names = getattr(science, "band_names", science.color_names)
+    covered, missing = [], []
+    for group in groups:
+        proj = group.projection
+        if np.isclose(proj @ spaces, proj).all(axis=(1, 2)).any():
+            covered.append(group)
+        else:
+            pattern = ", ".join(names[i] for i in group.key)
+            missing.append(f"({pattern}): {group.n_sources}")
+    if missing:
+        warnings.warn(
+            "No estimate for science sources observed in combinations that no "
+            f"control-field source covers; numbers of sources: {'; '.join(missing)}",
+            RuntimeWarning,
+            stacklevel=stacklevel,
+        )
+    return covered
 
 
 def check_band_order(
