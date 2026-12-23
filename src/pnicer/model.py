@@ -108,6 +108,7 @@ class IntrinsicColorModel:
         max_iter: int = 500,
         min_sources: int = 50,
         completeness: CompletenessModel | str | None = "fit",
+        n_init: int = 1,
     ) -> IntrinsicColorModel:
         """Fit the intrinsic color distribution of a control field.
 
@@ -134,6 +135,9 @@ class IntrinsicColorModel:
             Completeness model for the adaptive correction: "fit" derives it
             from the control-field number counts (band-based input only), a
             `CompletenessModel` is used as given, None disables it.
+        n_init : int
+            Number of random starts of the initialization. EM finds local
+            maxima; compare `fit_info["log_likelihood"]` between seeds.
 
         Returns
         -------
@@ -162,6 +166,7 @@ class IntrinsicColorModel:
                         reg_covar=reg_covar,
                         tol=tol,
                         max_iter=max_iter,
+                        n_init=n_init,
                     )
                 )
             result = min(results, key=lambda r: r.bic)
@@ -175,6 +180,7 @@ class IntrinsicColorModel:
                 reg_covar=reg_covar,
                 tol=tol,
                 max_iter=max_iter,
+                n_init=n_init,
             )
         if not result.converged:
             warnings.warn(

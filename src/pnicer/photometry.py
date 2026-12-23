@@ -266,6 +266,7 @@ class _ColorSpaceBase:
                 "max_iter",
                 "min_sources",
                 "completeness",
+                "n_init",
             )
             fit_kwargs = {k: kwargs.pop(k) for k in fit_keys if k in kwargs}
             control = control.fit_intrinsic_colors(**fit_kwargs)

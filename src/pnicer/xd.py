@@ -147,8 +147,12 @@ def _initial_parameters(
     n_components: int,
     random_state: int | None,
     reg_covar: float,
+    n_init: int = 1,
 ):
     """Initialize from a plain GMM on the complete-pattern observations.
+
+    With fewer complete sources than two per component, all observations are
+    used, with missing dimensions filled by the minimum-norm solution.
 
     The GMM is fitted to the noisy observed colors; its covariances are
     therefore broadened by the measurement errors. Subtracting the mean
@@ -161,7 +165,7 @@ def _initial_parameters(
     complete = [
         g for g in groups if g.projection.shape[0] == n_dim
     ]  # identity projection: full color space observed
-    if complete:
+    if sum(g.n_sources for g in complete) >= 2 * n_components:
         data = np.vstack([g.colors for g in complete])
         mean_err_cov = np.vstack(
             [g.covariances.mean(axis=0)[None] for g in complete]
@@ -181,7 +185,7 @@ def _initial_parameters(
         covariance_type="full",
         reg_covar=max(reg_covar, 1e-6),
         random_state=random_state,
-        n_init=1,
+        n_init=n_init,
     ).fit(data)
 
     # Deconvolve the initialization: clip eigenvalues to keep SPD
@@ -203,6 +207,7 @@ def fit_xd(
     tol: float = 1e-6,
     max_iter: int = 500,
     weight_floor: float = 1e-8,
+    n_init: int = 1,
 ) -> XDResult:
     """Fit a Gaussian mixture by extreme deconvolution.
 
@@ -228,6 +233,8 @@ def fit_xd(
         Maximum number of EM iterations.
     weight_floor : float
         Minimum component weight (renormalized after flooring).
+    n_init : int
+        Number of random starts of the initial (error-free) mixture fit.
 
     Returns
     -------
@@ -236,7 +243,7 @@ def fit_xd(
     if not groups:
         raise ValueError("No usable pattern groups to fit")
     weights, means, covariances = _initial_parameters(
-        groups, n_dim, n_components, random_state, reg_covar
+        groups, n_dim, n_components, random_state, reg_covar, n_init
     )
 
     n_used = sum(g.n_sources for g in groups)

@@ -158,6 +158,44 @@ class TestXDRecovery:
 
 
 class TestDegenerateFits:
+    def test_few_complete_sources(self, rng):
+        """Plenty of partial measurements suffice to initialize the fit."""
+        phot, _ = _synthetic_photometry(rng, n=6000)
+        mags = phot.magnitudes
+        mags[3:3000, 0] = np.nan  # H and Ks only
+        mags[3000:, 2] = np.nan  # J and H only
+        errs = phot.magnitude_errors
+        sparse = Photometry(
+            magnitudes=dict(zip(EXTINCTION, mags.T, strict=True)),
+            errors=dict(zip(EXTINCTION, errs.T, strict=True)),
+            extinction=EXTINCTION,
+        )
+        model = sparse.fit_intrinsic_colors(
+            n_components=2, random_state=0, completeness=None
+        )
+        assert model.fit_info["converged"]
+        mean = model.weights @ model.means
+        # Mixture mean of the injected population
+        np.testing.assert_allclose(mean, [0.72, 0.41], atol=0.08)
+
+    def test_n_init_forwarded(self, rng, monkeypatch):
+        """The number of random starts reaches the initial mixture fit."""
+        from sklearn.mixture import GaussianMixture
+
+        seen = []
+        fit = GaussianMixture.fit
+        monkeypatch.setattr(
+            GaussianMixture,
+            "fit",
+            lambda self, x: seen.append(self.n_init) or fit(self, x),
+        )
+        phot, _ = _synthetic_photometry(rng, n=500)
+        for kwargs in ({}, {"n_init": 4}):
+            phot.pnicer(
+                phot, n_components=2, random_state=0, completeness=None, **kwargs
+            )
+        assert seen == [1, 4]
+
     def test_empty_component(self, rng, monkeypatch):
         """A component far from all data must not turn the fit into NaN."""
         from pnicer import xd
