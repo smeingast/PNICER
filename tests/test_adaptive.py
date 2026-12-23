@@ -255,6 +255,20 @@ class TestExactVsGrid:
         assert np.percentile(diff, 95) < 0.05
 
 
+class TestPnicerEntryPoint:
+    def test_completeness_forwarded(self):
+        """science.pnicer(control, completeness=...) must reach the fit."""
+        control, _ = _draw_population(np.random.default_rng(3), 5000)
+        science, _ = _draw_population(np.random.default_rng(4), 500, extinction=1.0)
+        completeness = CompletenessModel.from_parameters(BAND_NAMES, M50, WIDTH)
+        fit = {"n_components": 2, "random_state": 0, "completeness": completeness}
+        direct = science.pnicer(control, adaptive=True, **fit)
+        model = control.fit_intrinsic_colors(**fit)
+        np.testing.assert_array_equal(
+            direct.mean(), model.posterior(science, adaptive=True).mean()
+        )
+
+
 class TestGuards:
     def test_deep_extinction_stays_finite(self, population_model):
         """Sources far beyond the completeness cliff must keep a finite
