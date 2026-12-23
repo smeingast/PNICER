@@ -308,6 +308,26 @@ class TestTargetGrid:
             assert np.isclose(emap.map_var[iy, ix], var, atol=1e-10)
             assert emap.map_num[iy, ix] == num
 
+    def test_sampling_unused(self, rng):
+        catalog = _small_catalog(rng, n=50)
+        reference = catalog.build_map(bandwidth=0.1)
+        for sampling in (0, None):
+            emap = catalog.build_map(
+                bandwidth=0.1, sampling=sampling, header=reference.map_header
+            )
+            assert emap.shape == reference.shape
+            assert "SAMPLING" not in emap.prime_header
+            with pytest.raises(ValueError, match="Sampling factor"):
+                catalog.build_map(bandwidth=0.1, sampling=sampling)
+
+    @pytest.mark.parametrize("bandwidth", [0.0, -0.1, np.nan, np.inf])
+    def test_invalid_bandwidth(self, rng, bandwidth):
+        catalog = _small_catalog(rng, n=50)
+        header = catalog.build_map(bandwidth=0.1).map_header
+        for options in ({}, {"header": header}):
+            with pytest.raises(ValueError, match="bandwidth must be"):
+                catalog.build_map(bandwidth, **options)
+
     def test_grid_independent_of_catalog(self, rng):
         catalog = _small_catalog(rng)
         header = catalog.build_map(bandwidth=0.1).map_header
@@ -524,7 +544,7 @@ class TestClippingOptions:
         value, num = self._one_pixel(ext, var, weights)
         assert num == 1 and value == 0.0  # legacy: all background stars lost
         assert self._one_pixel(ext, var, weights, clip=None)[1] == 21
-        # The distance of the background stars is on the high side
+        # The rejected background stars lie above the mean
         assert self._one_pixel(ext, var, weights, clip_side="low")[1] == 21
         assert self._one_pixel(ext, var, weights, clip_side="high")[1] == 1
 

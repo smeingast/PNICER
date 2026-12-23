@@ -187,12 +187,10 @@ def build_map(
 
     if isinstance(bandwidth, Quantity):
         bandwidth = float(bandwidth.to_value(deg))
+    if not (np.isfinite(bandwidth) and bandwidth > 0):
+        raise ValueError("The bandwidth must be finite and positive")
     if metric not in _METRICS:
         raise ValueError(f"Metric must be one of {_METRICS}")
-    try:
-        sampling = operator.index(sampling)
-    except TypeError:
-        raise ValueError("Sampling factor must be an integer") from None
     if use_fwhm and metric != "gaussian":
         raise ValueError("FWHM is only valid for the gaussian metric")
     if nicest and metric in ("average", "median"):
@@ -207,17 +205,17 @@ def build_map(
     if catalog.coordinates is None:
         raise ValueError("Map building requires source coordinates")
 
-    # Pixel size uses the bandwidth as given; the kernel uses sigma
-    pixsize = bandwidth / sampling
-    if use_fwhm:
-        bandwidth /= _STD2FWHM
-
-    r_mask = _search_radius(metric, bandwidth)
-
     if header is None:
+        try:
+            sampling = operator.index(sampling)
+        except TypeError:
+            raise ValueError("Sampling factor must be an integer") from None
+        if sampling < 1:
+            raise ValueError("Sampling factor must be positive")
         kwargs.setdefault("proj_code", "TAN")
+        # Pixel size uses the bandwidth as given; the kernel uses sigma
         map_header, grid_lon, grid_lat = data2grid(
-            catalog.coordinates, pixsize=pixsize, **kwargs
+            catalog.coordinates, pixsize=bandwidth / sampling, **kwargs
         )
     elif kwargs:
         raise ValueError(f"WCS options {sorted(kwargs)} conflict with a target header")
@@ -225,6 +223,9 @@ def build_map(
         map_header, grid_lon, grid_lat = header2grid(
             header, catalog.coordinates.frame.replicate_without_data()
         )
+    if use_fwhm:
+        bandwidth /= _STD2FWHM
+    r_mask = _search_radius(metric, bandwidth)
     map_shape = grid_lon.shape
     n_pixels = grid_lon.size
 
