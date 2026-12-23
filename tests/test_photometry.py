@@ -73,9 +73,10 @@ class TestPhotometry:
             }
         )
         assert not phot.observed_bands[0, 0]
-        # raw colors ignore the error masking
-        assert np.isfinite(phot.raw_colors[0, 0])
         assert np.isnan(phot.colors[0, 0])
+        # raw colors ignore the error masking
+        with pytest.warns(DeprecationWarning, match="raw_colors"):
+            assert np.isfinite(phot.raw_colors[0, 0])
 
     def test_validation_errors(self):
         with pytest.raises(ValueError, match="At least two bands"):
@@ -437,3 +438,13 @@ class TestColors:
         )
         assert col.n_colors == 1
         assert len(col.pattern_groups()) == 1
+
+    def test_raw_colors_deprecated(self):
+        col = Colors(
+            colors={"J-H": np.array([0.5, 0.6])},
+            errors={"J-H": np.array([np.nan, 0.05])},
+            reddening={"J-H": 0.95},
+        )
+        assert np.isnan(col.colors[0, 0])
+        with pytest.warns(DeprecationWarning, match="version 3.0"):
+            assert np.allclose(col.raw_colors[:, 0], [0.5, 0.6])

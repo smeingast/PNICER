@@ -396,7 +396,7 @@ class TestSparseControl:
         b = np.concatenate([base[0], nan, base[2]])
         c = np.concatenate([nan, base[1], -base[2]])
         control = _colors(("a", "b", "c"), (a, b, c))
-        raw = np.ma.cov(np.ma.masked_invalid(control.raw_colors.T))
+        raw = np.ma.cov(np.ma.masked_invalid(np.vstack([a, b, c])))
         assert np.linalg.eigvalsh(np.asarray(raw))[0] < -0.5
         science = _colors(("a", "b", "c"), rng.normal(0, 1, (3, 50)))
         with pytest.warns(RuntimeWarning, match="not positive definite"):

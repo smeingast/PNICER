@@ -194,9 +194,22 @@ class _ColorSpaceBase:
         """Color vectors masked by value validity only, shape (N, D).
 
         Unlike `colors`, entries with missing *errors* are kept. The
-        estimators do not use them. Subclasses override this where value and
-        error validity differ.
+        estimators do not use them.
+
+        .. deprecated:: 2.3
+            Will be removed in version 3.0.
         """
+        warnings.warn(
+            "`raw_colors` is deprecated and will be removed in version 3.0; "
+            "the estimators use `colors`",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self._raw_color_values()
+
+    def _raw_color_values(self) -> np.ndarray:
+        """Colors masked by value validity only. Subclasses override this
+        where value and error validity differ."""
         return self.colors
 
     @property
@@ -494,8 +507,7 @@ class Photometry(_ColorSpaceBase):
         colors[~pair_ok] = np.nan
         self._colors = colors
 
-    @property
-    def raw_colors(self) -> np.ndarray:
+    def _raw_color_values(self) -> np.ndarray:
         """Colors masked by magnitude validity only (error columns ignored)."""
         return self._raw_colors.copy()
 
@@ -723,8 +735,7 @@ class Colors(_ColorSpaceBase):
             raise ValueError("Coordinates must have one entry per source")
         self.coordinates = coordinates
 
-    @property
-    def raw_colors(self) -> np.ndarray:
+    def _raw_color_values(self) -> np.ndarray:
         """Colors masked by value validity only (error columns ignored)."""
         return self._raw_values.copy()
 
