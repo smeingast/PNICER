@@ -31,6 +31,7 @@ __all__ = ["ExtinctionMap", "build_map"]
 _KERNEL_METRICS = ("gaussian", "epanechnikov", "triangular", "uniform")
 _METRICS = (*_KERNEL_METRICS, "average", "median")
 _STD2FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
+_MAD2STD = 1.4826
 
 
 def _kernel_weights(distances: np.ndarray, metric: str, bandwidth: float):
@@ -238,7 +239,12 @@ def _aggregate_average(ext, var, pixel_idx, n_pixels):
 
 
 def _aggregate_median(ext, var, pixel_idx, n_pixels):
-    """Median and MAD per pixel (legacy 'median' metric)."""
+    """Median per pixel and its variance (legacy 'median' metric).
+
+    The variance is the large-sample value for a Gaussian parent,
+    (pi / 2) (1.4826 MAD)^2 / n, with MAD the median absolute deviation. It is
+    undefined for a single source.
+    """
     map_ext = np.full(n_pixels, np.nan)
     map_var = np.full(n_pixels, np.nan)
     num = np.zeros(n_pixels, dtype=np.int64)
@@ -253,8 +259,10 @@ def _aggregate_median(ext, var, pixel_idx, n_pixels):
         if chunk.size:
             med = np.median(chunk)
             map_ext[p] = med
-            map_var[p] = np.median(np.abs(chunk - med))
             num[p] = chunk.size
+            if chunk.size > 1:
+                std = _MAD2STD * np.median(np.abs(chunk - med))
+                map_var[p] = 0.5 * np.pi * std**2 / chunk.size
     map_rho = np.full(n_pixels, np.nan)
     return map_ext, map_var, num, map_rho
 

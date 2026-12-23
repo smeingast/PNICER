@@ -301,6 +301,26 @@ class TestAverageVariance:
         np.testing.assert_array_equal(num, [1, 2, 2, 1, 0])
 
 
+class TestMedianVariance:
+    def test_matches_scatter_of_medians(self, rng):
+        from pnicer.mapping import _aggregate_median
+
+        n_pixels, n = 4000, 60
+        pix = np.repeat(np.arange(n_pixels), n)
+        ext = rng.normal(0.5, 0.3, pix.size)
+        map_ext, map_var, *_ = _aggregate_median(ext, None, pix, n_pixels)
+        assert np.isclose(np.sqrt(np.mean(map_var)), np.std(map_ext), rtol=0.05)
+
+    def test_single_source_has_no_scatter(self):
+        from pnicer.mapping import _aggregate_median
+
+        map_ext, map_var, num, _ = _aggregate_median(
+            np.array([0.5]), None, np.array([0]), 1
+        )
+        assert map_ext[0] == 0.5 and num[0] == 1
+        assert np.isnan(map_var[0])
+
+
 class TestFitsRoundTrip:
     def test_save_and_load(self, rng, tmp_path):
         emap = _small_catalog(rng).build_map(bandwidth=6 / 60)
