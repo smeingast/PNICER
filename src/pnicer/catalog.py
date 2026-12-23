@@ -138,7 +138,8 @@ class ExtinctionCatalog:
         For the kernel metrics, sources with non-finite extinction or
         variance, or with variance <= 0, are ignored in all map planes; the
         "average" and "median" metrics use every source with a finite
-        extinction.
+        extinction. The variance of an "average" pixel is NaN if any of the
+        averaged sources has a non-finite or negative variance.
 
         Returns
         -------

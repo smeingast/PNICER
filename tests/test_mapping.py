@@ -625,17 +625,27 @@ class TestClippingRoundoff:
 class TestAverageVariance:
     def test_invalid_entries(self):
         """Variances of sources that are not averaged must not enter the map
-        variance, and missing variances must not shrink it."""
+        variance; unknown variances of averaged sources make it unknown."""
         from pnicer.mapping import _aggregate_average
 
         nan = np.nan
-        ext = np.array([0.5, nan, 0.4, 0.6, 0.4, 0.6, 0.5])
-        var = np.array([0.1, 0.2, 0.1, nan, 0.1, 0.0, nan])
-        pix = np.array([0, 0, 1, 1, 2, 2, 3])
-        map_ext, map_var, num, *_ = _aggregate_average(ext, var, pix, 5)
-        np.testing.assert_allclose(map_ext, [0.5, 0.5, 0.5, 0.5, nan])
-        np.testing.assert_allclose(map_var, [0.1, 0.05, 0.05, nan, nan])
-        np.testing.assert_array_equal(num, [1, 2, 2, 1, 0])
+        ext = np.array([0.5, nan, 0.4, 0.6, 0.4, 0.6, 0.5, 0.4, 0.6])
+        var = np.array([0.1, nan, 0.1, nan, 0.1, 0.0, -1.0, 0.1, 0.3])
+        pix = np.array([0, 0, 1, 1, 2, 2, 3, 4, 4])
+        map_ext, map_var, num, *_ = _aggregate_average(ext, var, pix, 6)
+        np.testing.assert_allclose(map_ext, [0.5, 0.5, 0.5, 0.5, 0.5, nan])
+        np.testing.assert_allclose(map_var, [0.1, nan, 0.025, nan, 0.1, nan])
+        np.testing.assert_array_equal(num, [1, 2, 2, 1, 2, 0])
+
+    def test_clipped_source_without_variance(self):
+        """Only the variances of the averaged sources matter."""
+        from pnicer.mapping import _aggregate_average
+
+        ext = np.append(np.tile([0.4, 0.6], 10), 9.0)
+        var = np.append(np.full(20, 0.1), np.nan)
+        _, map_var, num, *_ = _aggregate_average(ext, var, np.zeros(21, int), 1)
+        assert num[0] == 20
+        np.testing.assert_allclose(map_var, 0.1 / 20)
 
 
 class TestMedianVariance:

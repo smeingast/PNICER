@@ -375,8 +375,8 @@ def _aggregate_average(
     """Plain average with outlier clipping (legacy 'average' metric).
 
     The variance is that of the mean, sum(var) / n^2 over the averaged
-    sources. Sources without a usable variance are assigned the mean variance
-    of the others in the pixel.
+    sources. It is NaN if the variance of any of them is not finite or
+    negative, since nothing is known about their errors.
     """
     clipped = _clip(
         ext,
@@ -393,13 +393,13 @@ def _aggregate_average(
     finite = np.isfinite(ext)
     num = _pixel_counts(finite, pixel_idx, n_pixels)
     with np.errstate(divide="ignore", invalid="ignore"):
-        # Only averaged sources contribute their variance
-        has_var = finite & np.isfinite(var) & (var > 0)
-        var = np.where(has_var, var, np.nan)
-        num_var = _pixel_counts(has_var, pixel_idx, n_pixels)
         map_ext = _pixel_sums(ext, pixel_idx, n_pixels) / num
-        map_var = _pixel_sums(var, pixel_idx, n_pixels) / num_var / num
+        # Only averaged sources contribute their variance
+        unknown = finite & ~(np.isfinite(var) & (var >= 0))
+        map_var = _pixel_sums(np.where(finite, var, np.nan), pixel_idx, n_pixels)
+        map_var /= num.astype(np.float64) ** 2
     map_ext[num == 0] = np.nan
+    map_var[(num == 0) | (_pixel_counts(unknown, pixel_idx, n_pixels) > 0)] = np.nan
     map_rho = np.full(n_pixels, np.nan)
     return map_ext, map_var, num, map_rho, num
 
