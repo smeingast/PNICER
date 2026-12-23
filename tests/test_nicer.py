@@ -4,12 +4,13 @@ import pytest
 from pnicer import Colors, Photometry
 
 
+@pytest.fixture(scope="module")
+def nicer_catalog(orion, control):
+    return orion.nicer(control)
+
+
 class TestNicerRegression:
     """Regression against the frozen legacy v1.0 outputs."""
-
-    @pytest.fixture(scope="class")
-    def nicer_catalog(self, orion, control):
-        return orion.nicer(control)
 
     def test_complete_sources_exact(self, nicer_catalog, orion, baseline_dir):
         base = np.load(baseline_dir / "nicer_science.npz")

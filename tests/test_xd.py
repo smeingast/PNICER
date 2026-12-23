@@ -1,4 +1,3 @@
-import importlib.util
 import itertools
 
 import numpy as np
@@ -221,13 +220,12 @@ class TestDegenerateFits:
         np.testing.assert_allclose(result.means[:2], reference.means, atol=1e-3)
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("extreme_deconvolution") is None,
-    reason="Bovy's extreme_deconvolution not installed",
-)
 class TestAgainstBovy:
     def test_matches_reference_implementation(self, rng):
-        from extreme_deconvolution import extreme_deconvolution
+        try:
+            from extreme_deconvolution import extreme_deconvolution
+        except (ImportError, OSError) as err:  # OSError: missing shared library
+            pytest.skip(f"Bovy's extreme_deconvolution not available: {err}")
 
         from pnicer.xd import _initial_parameters
 
