@@ -522,6 +522,47 @@ class TestCoordinates:
         ny, nx = emap.shape
         assert np.isclose(emap.map_ext[ny // 2, nx // 2], 1.0)
 
+    @staticmethod
+    def _source_pixels(emap, coords):
+        from astropy.wcs import WCS
+
+        x, y = WCS(emap.map_header).wcs_world2pix(
+            coords.spherical.lon.deg, coords.spherical.lat.deg, 0
+        )
+        return np.round(y).astype(int), np.round(x).astype(int)
+
+    @pytest.mark.parametrize("field", ["one-sided", "all-sky", "off-center"])
+    def test_wide_grids_contain_all_sources(self, rng, field):
+        """The extent was taken from the data, the position was not."""
+        if field == "one-sided":
+            lon, lat = np.array([0.0, 0, 0, 145]), np.zeros(4)
+        else:
+            lon = rng.uniform(0, 360 if field == "all-sky" else 230, 2000)
+            lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 2000)))
+            if field == "off-center":
+                lat = np.abs(lat)
+        coords = SkyCoord(lon, lat, unit="deg")
+        ext = np.arange(lon.size) % 2 + 1.0
+        emap = ExtinctionCatalog(ext, np.ones(lon.size), coords).build_map(4.0)
+        assert "AIT" in emap.map_header["CTYPE1"]
+        iy, ix = self._source_pixels(emap, coords)
+        assert ix.min() >= 0 and ix.max() < emap.shape[1]
+        assert iy.min() >= 0 and iy.max() < emap.shape[0]
+        # Centers of pixels at the rim of the projection have no position
+        on_sky = np.isfinite(emap.map_density[iy, ix])
+        assert on_sky.mean() > 0.95
+        assert np.all(emap.map_num[iy, ix][on_sky] > 0)
+
+    def test_field_too_wide_for_projection(self):
+        """Sources beyond the hemisphere of the default projection."""
+        coords = SkyCoord([0.0, 0.0, 0.0, 115.0, np.nan], np.zeros(5), unit="deg")
+        catalog = ExtinctionCatalog(np.ones(5), np.ones(5), coords)
+        with pytest.raises(ValueError, match=r"1 sources .* TAN.*proj_code"):
+            catalog.build_map(4.0)
+        emap = catalog.build_map(4.0, proj_code="ZEA")
+        iy, ix = self._source_pixels(emap, coords[:4])
+        assert np.all(emap.map_num[iy, ix] > 0)
+
     def test_distances_ignored(self, rng):
         """Coordinates with distances must give the same map as without."""
         from astropy import units as u

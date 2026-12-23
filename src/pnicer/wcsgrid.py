@@ -63,6 +63,9 @@ def skycoord2header(
 ) -> fits.Header:
     """Build a FITS WCS header enclosing the given coordinates.
 
+    Fields extending more than 100 degrees from their center use an all-sky
+    projection (AIT unless MOL or CAR is given) centered on (0, 0).
+
     Parameters
     ----------
     skycoord : SkyCoord
@@ -113,24 +116,26 @@ def skycoord2header(
 
     # Determine the extent of the data in this projection (finite
     # coordinates only — NaN positions are common in real catalogs)
-    x, y = wcs.WCS(header).wcs_world2pix(
-        skycoord.spherical.lon, skycoord.spherical.lat, 1
-    )
-    finite = np.isfinite(x) & np.isfinite(y)
+    lon, lat = skycoord.spherical.lon.degree, skycoord.spherical.lat.degree
+    finite = np.isfinite(lon) & np.isfinite(lat)
     if not np.any(finite):
         raise ValueError("No finite coordinates to build a WCS grid from")
-    x, y = x[finite], y[finite]
+    x, y = wcs.WCS(header).wcs_world2pix(lon[finite], lat[finite], 1)
+    outside = ~(np.isfinite(x) & np.isfinite(y))
+    if np.any(outside):
+        raise ValueError(
+            f"{outside.sum()} sources cannot be projected with {proj_code}, since "
+            "the field is too wide. Use another projection, for instance "
+            "proj_code='ZEA', or define the grid with header="
+        )
     naxis1 = max(int(np.ceil(x.max() - np.floor(x.min())) * enlarge), 1)
     naxis2 = max(int(np.ceil(y.max() - np.floor(y.min())) * enlarge), 1)
     xdelta = (x.min() + x.max()) / 2
     ydelta = (y.min() + y.max()) / 2
 
     header["NAXIS1"], header["NAXIS2"] = naxis1, naxis2
-    if allsky:
-        header["CRPIX1"], header["CRPIX2"] = naxis1 / 2, naxis2 / 2
-    else:
-        header["CRPIX1"] = naxis1 / 2 - xdelta
-        header["CRPIX2"] = naxis2 / 2 - ydelta
+    header["CRPIX1"] = naxis1 / 2 - xdelta
+    header["CRPIX2"] = naxis2 / 2 - ydelta
     return header
 
 
