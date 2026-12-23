@@ -257,6 +257,48 @@ class TestKernelNormalization:
         assert np.isfinite(emap.map_ext).any()
 
 
+class TestKernelSupport:
+    @pytest.mark.parametrize("metric", ["epanechnikov", "triangular"])
+    def test_only_sources_with_weight(self, rng, metric):
+        """Sources beyond the kernel support must not count, nor widen the
+        clipping scatter."""
+        from astropy.wcs import WCS
+
+        catalog = _small_catalog(rng)
+        bw = 6 / 60
+        emap = catalog.build_map(bandwidth=bw, metric=metric)
+        iy, ix = (s // 2 for s in emap.shape)
+        plon, plat = WCS(emap.map_header).wcs_pix2world([[ix, iy]], 0)[0]
+        coords = catalog.coordinates
+        dis = distance_sky(plon, plat, coords.l.deg, coords.b.deg)
+        x = dis[dis < bw] / bw
+        weights = 1 - x**2 if metric == "epanechnikov" else 1 - x
+        ext, var = catalog.extinction[dis < bw], catalog.variance[dis < bw]
+        weights = weights / var
+        mean = np.sum(weights * ext) / np.sum(weights)
+        keep = np.abs(ext - mean) <= 3 * np.std(ext)
+        assert emap.map_num[iy, ix] == keep.sum()
+        expected = np.sum((weights * ext)[keep]) / np.sum(weights[keep])
+        assert np.isclose(emap.map_ext[iy, ix], expected, rtol=1e-10)
+
+    def test_empty_support(self):
+        """One source at 2 bandwidths: v2.1 counted it with zero weight."""
+        from pnicer.mapping import _aggregate_kernel
+
+        ext, _, num, rho = _aggregate_kernel(
+            np.array([0.5]),
+            np.array([0.01]),
+            np.array([0.0]),
+            np.array([0]),
+            1,
+            nicest=False,
+            alpha=0,
+            k_lambda=1,
+        )
+        assert num[0] == 0
+        assert np.isnan(ext[0]) and np.isnan(rho[0])
+
+
 class TestCoordinates:
     def test_distances_ignored(self, rng):
         """Coordinates with distances must give the same map as without."""

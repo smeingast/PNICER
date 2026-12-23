@@ -79,7 +79,11 @@ class ExtinctionCatalog:
         Parameters
         ----------
         bandwidth : float or Quantity
-            Kernel bandwidth; floats are interpreted as degrees.
+            Kernel bandwidth; floats are interpreted as degrees. Standard
+            deviation of the Gaussian (truncated at 3 bandwidths), radius of
+            the Epanechnikov and triangular kernels. "uniform" averages
+            within a radius of 3 bandwidths, "average" and "median" within
+            half a bandwidth (legacy conventions).
         metric : str
             Smoothing metric: "gaussian", "epanechnikov", "triangular",
             "uniform", "average", or "median".

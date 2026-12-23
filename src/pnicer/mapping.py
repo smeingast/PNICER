@@ -52,6 +52,19 @@ def _kernel_weights(distances: np.ndarray, metric: str, bandwidth: float):
     raise ValueError(f"Metric '{metric}' not implemented")
 
 
+def _search_radius(metric: str, bandwidth: float) -> float:
+    """Radius (degrees) within which sources contribute to a pixel.
+
+    The compact kernels end at one bandwidth; the Gaussian is truncated at 3.
+    The flat metrics are defined by this radius (legacy conventions).
+    """
+    if metric in ("average", "median"):
+        return bandwidth / 2
+    if metric in ("epanechnikov", "triangular"):
+        return bandwidth
+    return 3 * bandwidth
+
+
 def _pixel_sums(values: np.ndarray, pixel_idx: np.ndarray, n_pixels: int):
     """Sum `values` per pixel, treating NaN as absent."""
     good = np.isfinite(values)
@@ -126,9 +139,7 @@ def build_map(
     if use_fwhm:
         bandwidth /= _STD2FWHM
 
-    # Mask radius: half the legacy truncation scale
-    trunc_radius = bandwidth if metric in ("average", "median") else 6 * bandwidth
-    r_mask = trunc_radius / 2
+    r_mask = _search_radius(metric, bandwidth)
 
     kwargs.setdefault("proj_code", "TAN")
     map_header, grid_lon, grid_lat = data2grid(
@@ -278,9 +289,11 @@ def _aggregate_kernel(
     """Inverse-variance kernel smoothing with optional NICEST correction."""
     # Only sources with a usable estimate enter any plane, including the
     # density: a NaN extinction with finite variance must neither dilute the
-    # weight sum nor count toward rho (with or without NICEST)
+    # weight sum nor count toward rho (with or without NICEST). Sources
+    # outside the kernel support (zero weight) neither count nor enter the
+    # scatter used for clipping
     with np.errstate(invalid="ignore"):
-        usable = np.isfinite(ext) & np.isfinite(var) & (var > 0)
+        usable = np.isfinite(ext) & np.isfinite(var) & (var > 0) & (w_spatial > 0)
     ext = np.where(usable, ext, np.nan)
     var = np.where(usable, var, np.nan)
     w_spatial = np.where(usable, w_spatial, np.nan)
