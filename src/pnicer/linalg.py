@@ -20,13 +20,14 @@ __all__ = [
 _SMALL_DIM_MAX = 8
 
 
-def _cholesky_small(matrices: np.ndarray) -> np.ndarray:
+def _cholesky_small(matrices: np.ndarray, strict: bool = True) -> np.ndarray:
     """Unrolled Cholesky for stacks of small SPD matrices.
 
     Raises
     ------
     np.linalg.LinAlgError
-        If any matrix in the stack is not positive definite.
+        If any matrix in the stack is not positive definite. With
+        ``strict=False``, factors of such matrices contain NaN instead.
     """
     d = matrices.shape[-1]
     chol = np.zeros_like(matrices)
@@ -34,8 +35,12 @@ def _cholesky_small(matrices: np.ndarray) -> np.ndarray:
         s = matrices[..., i, i].copy()
         for k in range(i):
             s -= chol[..., i, k] ** 2
-        if np.any(s <= 0) or not np.all(np.isfinite(s)):
-            raise np.linalg.LinAlgError("Matrix stack not positive definite")
+        with np.errstate(invalid="ignore"):
+            bad = ~((s > 0) & np.isfinite(s))
+        if np.any(bad):
+            if strict:
+                raise np.linalg.LinAlgError("Matrix stack not positive definite")
+            s = np.where(bad, np.nan, s)
         diag = np.sqrt(s)
         chol[..., i, i] = diag
         for j in range(i + 1, d):
@@ -46,11 +51,25 @@ def _cholesky_small(matrices: np.ndarray) -> np.ndarray:
     return chol
 
 
+def _cholesky_each(matrices: np.ndarray) -> np.ndarray:
+    """Factor every matrix of an (n, d, d) stack; NaN where not SPD."""
+    if matrices.shape[-1] <= _SMALL_DIM_MAX:
+        return _cholesky_small(matrices, strict=False)
+    chol = np.full(matrices.shape, np.nan)
+    for i, matrix in enumerate(matrices):
+        try:
+            chol[i] = np.linalg.cholesky(matrix)
+        except np.linalg.LinAlgError:
+            continue
+    return chol
+
+
 def batched_cholesky(matrices: np.ndarray, max_tries: int = 4) -> np.ndarray:
     """Cholesky factorization of a stack of symmetric matrices.
 
-    Falls back to adding progressively larger diagonal jitter (relative to
-    the mean diagonal) if any matrix in the stack is not positive definite.
+    Matrices that are not positive definite are retried with progressively
+    larger diagonal jitter, relative to their own mean diagonal. The other
+    matrices of the stack are not affected.
 
     Parameters
     ----------
@@ -71,16 +90,20 @@ def batched_cholesky(matrices: np.ndarray, max_tries: int = 4) -> np.ndarray:
     except np.linalg.LinAlgError:
         pass
     d = matrices.shape[-1]
-    scale = np.mean(np.abs(np.diagonal(matrices, axis1=-2, axis2=-1)))
-    scale = scale if np.isfinite(scale) and scale > 0 else 1.0
-    jitter = 1e-10 * scale
+    stack = matrices.reshape(-1, d, d)
+    chol = _cholesky_each(stack)
+    todo = np.flatnonzero(~np.isfinite(chol).all(axis=(1, 2)))
+    scale = np.mean(np.abs(np.diagonal(stack[todo], axis1=1, axis2=2)), axis=1)
+    jitter = 1e-10 * np.where(np.isfinite(scale) & (scale > 0), scale, 1.0)
     for _ in range(max_tries):
-        try:
-            return factorize(matrices + jitter * np.eye(d))
-        except np.linalg.LinAlgError:
-            jitter *= 100.0
+        trial = _cholesky_each(stack[todo] + jitter[:, None, None] * np.eye(d))
+        ok = np.isfinite(trial).all(axis=(1, 2))
+        chol[todo[ok]] = trial[ok]
+        todo, jitter = todo[~ok], 100.0 * jitter[~ok]
+        if not todo.size:
+            return chol.reshape(matrices.shape)
     raise np.linalg.LinAlgError(
-        "Covariance stack not positive definite even after jitter"
+        f"{todo.size} covariance matrices not positive definite even after jitter"
     )
 
 

@@ -25,6 +25,16 @@ if TYPE_CHECKING:
 __all__ = ["Colors", "PatternGroup", "Photometry"]
 
 
+# Larger errors carry no information, and their squares can overflow
+_MAX_ERROR = 1e50
+
+
+def _valid_errors(errors: np.ndarray) -> np.ndarray:
+    """Mask of usable 1-sigma errors: finite, positive, square representable."""
+    with np.errstate(invalid="ignore"):
+        return (errors > 0) & (errors < _MAX_ERROR)
+
+
 @dataclass(frozen=True)
 class PatternGroup:
     """Sources sharing one missingness pattern, in observed color space.
@@ -350,8 +360,7 @@ class Photometry(_ColorSpaceBase):
     @property
     def observed_bands(self) -> np.ndarray:
         """Boolean mask of usable measurements, shape (N, n_bands)."""
-        with np.errstate(invalid="ignore"):
-            return np.isfinite(self._mags) & np.isfinite(self._errs) & (self._errs > 0)
+        return np.isfinite(self._mags) & _valid_errors(self._errs)
 
     def pattern_groups(self, min_dim: int = 1) -> list[PatternGroup]:
         observed = self.observed_bands
@@ -524,8 +533,7 @@ class Colors(_ColorSpaceBase):
         if errs.shape != values.shape:
             raise ValueError("Color and error arrays must have equal length")
         self._raw_values = values.copy()
-        with np.errstate(invalid="ignore"):
-            bad = ~(np.isfinite(values) & np.isfinite(errs) & (errs > 0))
+        bad = ~(np.isfinite(values) & _valid_errors(errs))
         values = values.copy()
         values[bad] = np.nan
         self._colors = values
