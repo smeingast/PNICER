@@ -455,6 +455,28 @@ class TestChunking:
         tracemalloc.stop()
         assert peak < 800e6
 
+    def test_grid_memory(self, population_model, monkeypatch):
+        """Besides its output, `posterior_grid` holds no array of that size:
+        the peak was 7 times the output before the normalization was chunked."""
+        import tracemalloc
+
+        from pnicer import posterior
+
+        model, _ = population_model
+        n, a_grid = 20_000, np.linspace(-1.0, 5.0, 301)
+        science = Photometry(
+            magnitudes={b: np.full(n, 14.0) for b in BAND_NAMES},
+            errors={b: np.full(n, 0.05) for b in BAND_NAMES},
+            extinction=EXTINCTION,
+        )
+        monkeypatch.setattr(posterior, "_MAX_ELEMENTS", 1 << 18)
+        tracemalloc.start()
+        pdf = model.posterior_grid(science, a_grid)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        np.testing.assert_allclose(pdf.sum(axis=1), 1.0)
+        assert peak < 1.5 * pdf.nbytes
+
 
 class TestPnicerEntryPoint:
     def test_completeness_forwarded(self):

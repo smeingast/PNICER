@@ -13,6 +13,7 @@ import json
 import warnings
 
 import numpy as np
+from scipy.special import logsumexp
 
 from pnicer.completeness import CompletenessModel
 from pnicer.photometry import (
@@ -693,13 +694,15 @@ class IntrinsicColorModel:
         else:
             log_pdf = terms.log_pdf_grid(a_grid, np.log(self.weights))
 
-        from scipy.special import logsumexp
-
-        with np.errstate(invalid="ignore"):
-            log_pdf = log_pdf - logsumexp(
-                np.nan_to_num(log_pdf, nan=-np.inf), axis=1, keepdims=True
-            )
-        return np.exp(log_pdf)
+        # In place and in chunks: the output is the only array of its size
+        for sl in source_chunks(science.n_sources, a_grid.size):
+            part = log_pdf[sl]
+            with np.errstate(invalid="ignore"):
+                part -= logsumexp(
+                    np.nan_to_num(part, nan=-np.inf), axis=1, keepdims=True
+                )
+            np.exp(part, out=part)
+        return log_pdf
 
     # ------------------------------------------------------------------ #
     # Persistence
