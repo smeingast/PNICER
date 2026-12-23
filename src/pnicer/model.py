@@ -200,7 +200,12 @@ class IntrinsicColorModel:
             band_ext = control.extinction_vector
             if completeness == "fit":
                 try:
-                    comp_model = CompletenessModel.fit(control_mags, control.band_names)
+                    # Only usable measurements: limits without a valid error
+                    # would extend the counts beyond the real depth
+                    comp_model = CompletenessModel.fit(
+                        np.where(control_obs, control_mags, np.nan),
+                        control.band_names,
+                    )
                 except (ValueError, RuntimeError) as err:
                     warnings.warn(
                         f"Completeness fit failed ({err}); adaptive "

@@ -289,6 +289,24 @@ class TestDifferentDepths:
             model.posterior(science, science_completeness=model.completeness)
 
 
+class TestCompletenessInput:
+    def test_limits_not_counted(self):
+        """Magnitudes without a valid error (limits) are not detections."""
+        control, _ = _draw_population(np.random.default_rng(3), 20000)
+        mags, errs = control.magnitudes, control.magnitude_errors
+        missing = np.isnan(mags)
+        fits = []
+        for fill in (np.nan, 19.0):
+            mags[missing], errs[missing] = fill, np.nan
+            model = Photometry(
+                dict(zip(BAND_NAMES, mags.T, strict=True)),
+                dict(zip(BAND_NAMES, errs.T, strict=True)),
+                EXTINCTION,
+            ).fit_intrinsic_colors(n_components=1, random_state=0)
+            fits.append([band.m50 for band in model.completeness.bands])
+        np.testing.assert_array_equal(fits[0], fits[1])
+
+
 class TestExtinctionLaw:
     def test_science_law_used_throughout(self, population_model):
         """With a science law differing from the control field's, the dimming
