@@ -635,6 +635,8 @@ class IntrinsicColorModel:
         counterpart of the iterative scheme, useful for validation.
         """
         self._check_science(science)
+        if science_completeness is not None and not adaptive:
+            raise ValueError("science_completeness requires adaptive=True")
         a_grid = np.asarray(a_grid, dtype=np.float64)
         terms = self._science_terms(science, min_dim)
         if adaptive:

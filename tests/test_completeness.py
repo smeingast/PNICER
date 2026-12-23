@@ -51,6 +51,17 @@ class TestSurvival:
         s = model.survival(mags, observed, np.array([2.5, 1.0]), np.array([0.0]))
         np.testing.assert_allclose(s[:, 0], 1.0)
 
+    def test_population_frozen_below_zero_extinction(self):
+        """Also for sources fainter than the completeness floor."""
+        model = CompletenessModel.from_parameters(("Ks",), [16.0], [0.3])
+        mags = np.array([[14.0], [16.0], [16.9]])
+        s = model.survival(
+            mags, np.ones((3, 1), bool), np.ones(1), np.array([-3.0, -1.0, 0.0])
+        )
+        faint = model.bands[0](16.9) / 0.01
+        assert faint < 0.2
+        np.testing.assert_allclose(s, np.outer([1.0, 1.0, faint], np.ones(3)))
+
     def test_monotone_decreasing(self):
         model = CompletenessModel.from_parameters(
             ("J", "Ks"), m50=np.array([17.0, 16.0]), width=np.array([0.3, 0.3])
@@ -113,12 +124,12 @@ class TestScienceCompleteness:
         rng = np.random.default_rng(0)
         mags = np.column_stack([rng.uniform(12, 18.5, 500), rng.uniform(12, 17.5, 500)])
         observed = rng.random((500, 2)) < 0.8
-        a_grid = np.linspace(0, 3, 31)
+        a_grid = np.linspace(-1, 3, 41)
         default = self.CONTROL.survival(mags, observed, self.K, a_grid)
         same = self.CONTROL.survival(
             mags, observed, self.K, a_grid, science=self.CONTROL
         )
-        np.testing.assert_allclose(same, default, rtol=1e-12)
+        np.testing.assert_array_equal(same, default)
 
     def test_band_mismatch(self):
         other = CompletenessModel.from_parameters(("H", "Ks"), self.K, self.WIDTH)

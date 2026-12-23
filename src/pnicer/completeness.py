@@ -134,20 +134,23 @@ class CompletenessModel:
     ) -> np.ndarray:
         """Relative detection probability of each source under extinction.
 
-        For source i at extinction A: s_i(A) = prod over its observed bands b
-        of c_b(m_ib + A k_b) / max(c_b(m_ib), floor), capped at 1. The
-        denominator undoes the decimation already present in the
-        (extinction-free) catalog; the floor keeps sources at the detection
-        limit from dominating. The cap restricts the model to object *loss*:
-        brightening (negative extinction) does not add objects, so the
-        population weights stay at their zero-extinction values for A <= 0.
+        For source i at extinction A >= 0: s_i(A) = prod over its observed
+        bands b of c_b(m_ib + A k_b) / max(c_b(m_ib), floor). The denominator
+        undoes the decimation already present in the (extinction-free)
+        catalog; the floor keeps sources at the detection limit from
+        dominating. Negative extinctions, which only arise from noise, do not
+        add objects: the population stays at its zero-extinction value.
 
         With a separate `science` model, the numerator uses its completeness
         instead: s_i(A) = prod_b c_b^sci(m_ib + A k_b) / max(c_b(m_ib), floor)
         transfers a control field of one depth to a science field of another.
-        The ratio is then not capped, since a deeper science field contains
-        more objects than the control field; the population still stays
-        constant for A <= 0.
+        The ratio exceeds 1 where the science field is deeper. The floor then
+        limits the transfer: control sources with a completeness below it
+        count less than they should, so the control field must not be much
+        shallower than the science field.
+
+        The product is the probability of a detection in the given bands. It
+        does not contain that of a non-detection in the others.
 
         Parameters
         ----------
@@ -176,7 +179,7 @@ class CompletenessModel:
             )
         else:
             numerators = science.bands
-            a_grid = np.maximum(a_grid, 0.0)
+        a_grid = np.maximum(a_grid, 0.0)
         n_sources = magnitudes.shape[0]
         log_s = np.zeros((n_sources, a_grid.size))
         for b, comp in enumerate(self.bands):
@@ -186,5 +189,4 @@ class CompletenessModel:
             shifted = mags[:, None] + a_grid[None, :] * band_extinction[b]
             numer = numerators[b](shifted)
             log_s[has] += np.log(numer + 1e-300) - np.log(denom)[:, None]
-        survival = np.exp(log_s)
-        return np.minimum(survival, 1.0) if science is None else survival
+        return np.exp(log_s)

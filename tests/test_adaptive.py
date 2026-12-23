@@ -284,9 +284,14 @@ class TestDifferentDepths:
         same = model.posterior(
             science, adaptive=True, science_completeness=model.completeness
         )
-        np.testing.assert_allclose(same.mean(), default.mean(), atol=2e-3)
+        np.testing.assert_array_equal(same.mean(), default.mean())
+        np.testing.assert_array_equal(same.variance(), default.variance())
         with pytest.raises(ValueError, match="requires adaptive"):
             model.posterior(science, science_completeness=model.completeness)
+        with pytest.raises(ValueError, match="requires adaptive"):
+            model.posterior_grid(
+                science, np.zeros(1), science_completeness=model.completeness
+            )
 
 
 class TestCompletenessInput:
