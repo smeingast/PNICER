@@ -329,16 +329,16 @@ class IntrinsicColorModel:
         """Component weights of the observable population under extinction.
 
         For each extinction value in `a_grid`, control-field sources are
-        re-weighted by their relative detection probability (survival) and
-        the mixture weights are re-estimated from the fit responsibilities;
-        means and covariances stay fixed (Lombardi 2018, Sect. 2.6).
+        re-weighted by `CompletenessModel.survival` and the mixture weights
+        are re-estimated from the fit responsibilities; means and covariances
+        stay fixed (Lombardi 2018, Sect. 2.6).
 
         Parameters
         ----------
         a_grid : ndarray, shape (G,)
             Extinction values (in units of A_ref).
         floor : float
-            Completeness floor of the survival weights.
+            Completeness floor of the survival weights, above 0 and at most 1.
         bands : array of bool or int, optional
             Detection pattern to condition on. Only control sources observed
             in all of these bands contribute, and their survival is evaluated
@@ -595,7 +595,7 @@ class IntrinsicColorModel:
             to a fine grid over [-2, 8] ("exact") or a coarse grid over
             [-1, 5] ("iterative"), in units of A_ref.
         floor : float
-            Completeness floor of the survival weights.
+            Completeness floor of the survival weights, above 0 and at most 1.
         min_dim : int
             Minimum observed color-space dimensionality per source.
         pattern_conditioned : bool

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy.special import erfc
 
-from pnicer.completeness import CompletenessModel, _fit_band
+from pnicer.completeness import BandCompleteness, CompletenessModel, _fit_band
 
 
 def _draw_counts(rng, n, alpha, m50, width, m_min=8.0, m_max=20.0):
@@ -104,6 +104,57 @@ class TestSurvival:
         observed = np.array([[False, True]])
         s = model.survival(mags, observed, np.array([2.5, 1.0]), np.array([1.0]))
         assert s[0, 0] > 0.99
+
+
+class TestValidation:
+    @pytest.mark.parametrize("floor", [0.0, -1.0, np.nan, 1.5])
+    def test_floor(self, floor):
+        """A floor of zero gave infinite weights for faint sources."""
+        model = CompletenessModel.from_parameters(("Ks",), [16.0], [0.3])
+        mags, observed = np.array([[40.0]]), np.ones((1, 1), bool)
+        with pytest.raises(ValueError, match="floor must be"):
+            model.survival(mags, observed, np.ones(1), np.zeros(1), floor=floor)
+        s = model.survival(mags, observed, np.ones(1), np.zeros(1), floor=1.0)
+        assert np.isfinite(s).all()
+
+    @pytest.mark.parametrize(
+        "m50, width, match",
+        [
+            (np.nan, 0.3, "limits must be finite"),
+            (np.inf, 0.3, "limits must be finite"),
+            (16.0, np.nan, "widths must be"),
+            (16.0, np.inf, "widths must be"),
+            (16.0, 0.0, "widths must be"),
+            (16.0, -0.3, "widths must be"),
+        ],
+    )
+    def test_functions(self, tmp_path, m50, width, match):
+        """However they are defined: directly, by parameters, or in a file."""
+        with pytest.raises(ValueError, match=match):
+            BandCompleteness(m50=m50, width=width, alpha=0.3, log_norm=0.0)
+        with pytest.raises(ValueError, match=match):
+            CompletenessModel.from_parameters(("J", "Ks"), [17.0, m50], [0.3, width])
+        from pnicer import IntrinsicColorModel
+
+        path = tmp_path / "model.npz"
+        IntrinsicColorModel(
+            weights=[1.0],
+            means=[[0.6]],
+            covariances=[[[0.01]]],
+            color_names=("J-Ks",),
+            reddening_vector=[1.5],
+            band_names=("J", "Ks"),
+            control_projections=np.ones((1, 1, 1)),
+            completeness=CompletenessModel.from_parameters(
+                ("J", "Ks"), [17.0, 16.0], [0.3, 0.3]
+            ),
+        ).save(path)
+        with np.load(path) as data:
+            content = dict(data)
+        content["completeness_params"][1, :2] = m50, width
+        np.savez(path, **content)
+        with pytest.raises(ValueError, match=match):
+            IntrinsicColorModel.load(path)
 
 
 class TestScienceCompleteness:

@@ -26,6 +26,12 @@ class BandCompleteness:
     alpha: float
     log_norm: float
 
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.m50):
+            raise ValueError("Completeness limits must be finite")
+        if not (np.isfinite(self.width) and self.width > 0):
+            raise ValueError("Completeness widths must be finite and positive")
+
     def __call__(self, magnitudes: np.ndarray) -> np.ndarray:
         return 0.5 * erfc((magnitudes - self.m50) / (np.sqrt(2.0) * self.width))
 
@@ -126,8 +132,6 @@ class CompletenessModel:
         """Build a model from known 50% limits and widths (no fitting)."""
         if not len(band_names) == len(m50) == len(width):
             raise ValueError("Band names, limits, and widths differ in length")
-        if not np.all(np.isfinite(width) & (np.asarray(width) > 0)):
-            raise ValueError("Completeness widths must be finite and positive")
         bands = tuple(
             BandCompleteness(
                 m50=float(m), width=float(w), alpha=np.nan, log_norm=np.nan
@@ -145,7 +149,7 @@ class CompletenessModel:
         floor: float = 0.01,
         science: CompletenessModel | None = None,
     ) -> np.ndarray:
-        """Relative detection probability of each source under extinction.
+        """Expected number of detections per control source under extinction.
 
         For source i at extinction A >= 0: s_i(A) = prod over its observed
         bands b of c_b(m_ib + A k_b) / max(c_b(m_ib), floor). The denominator
@@ -162,8 +166,10 @@ class CompletenessModel:
         count less than they should, so the control field must not be much
         shallower than the science field.
 
-        The product is the probability of a detection in the given bands. It
-        does not contain that of a non-detection in the others.
+        The numerator is the probability to detect the source in the given
+        bands; it does not contain that of a non-detection in the others. The
+        ratio is a weight that transfers the population. It is not limited to
+        1, unless both fields have the same completeness.
 
         Parameters
         ----------
@@ -174,7 +180,7 @@ class CompletenessModel:
         a_grid : ndarray, shape (G,)
             Extinction values (in units of A_ref) to evaluate.
         floor : float
-            Lower bound on the denominator completeness.
+            Lower bound on the denominator completeness, above 0 and at most 1.
         science : CompletenessModel, optional
             Completeness of the science field, if it differs from that of the
             control field (this model). Same bands in the same order.
@@ -183,6 +189,8 @@ class CompletenessModel:
         -------
         ndarray, shape (N, G)
         """
+        if not 0 < floor <= 1:
+            raise ValueError("The completeness floor must be above 0 and at most 1")
         if science is None:
             numerators = self.bands
         elif science.band_names != self.band_names:
