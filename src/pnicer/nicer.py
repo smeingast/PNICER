@@ -16,7 +16,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pnicer.linalg import batched_cholesky, solve_lower, solve_upper
-from pnicer.photometry import check_band_order, covered_groups, stack_projections
+from pnicer.photometry import (
+    _fill_masked,
+    check_band_order,
+    covered_groups,
+    row_spaces,
+    stack_projections,
+)
 
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
@@ -83,20 +89,39 @@ def deconvolved_control_statistics(
     weights sources by their total variance, so it differs from the sample
     mean when color depends on the photometric error.
 
-    The values are arbitrary along directions that the control field does not
-    constrain: colors it never measures, and the covariance of colors that it
-    only measures for different sources. `nicer` leaves out the science
-    sources that need them; see `pnicer.photometry.covered_groups`.
-
     Returns
     -------
     color0 : ndarray, shape (D,)
+        NaN for colors that no control source measures. For magnitudes, this
+        includes both colors next to a band that is always missing. The
+        combined color across the gap is only available from `nicer` with
+        ``control_method="deconvolved"``.
     cov : ndarray, shape (D, D)
+        NaN for these colors, and between colors that are only measured for
+        different sources.
+    """
+    mean, cov, projections = _deconvolved_fit(control)
+    # The criterion of `pnicer.photometry.covered_groups` for each single color
+    identity = np.eye(mean.size)
+    measured = np.isclose(row_spaces(projections), identity).all(axis=1)  # (n, D)
+    together = (measured[:, :, None] & measured[:, None, :]).any(axis=0)
+    mean = np.where(measured.any(axis=0), mean, np.nan)
+    return mean, np.where(together, cov, np.nan)
+
+
+def _deconvolved_fit(
+    control: _ColorSpaceBase,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Mean, covariance, and `stack_projections` of the control field.
+
+    The values are arbitrary along directions that the control field does not
+    constrain; use them only for the groups given by `covered_groups`.
     """
     from pnicer.xd import fit_xd
 
+    groups = control.pattern_groups(min_dim=1)
     result = fit_xd(
-        control.pattern_groups(min_dim=1),
+        groups,
         n_dim=control.n_colors,
         n_sources=control.n_sources,
         n_components=1,
@@ -110,7 +135,28 @@ def deconvolved_control_statistics(
             RuntimeWarning,
             stacklevel=3,
         )
-    return result.means[0], result.covariances[0]
+    return result.means[0], result.covariances[0], stack_projections(groups)
+
+
+def _check_color0_cov(cov, ndim: int) -> np.ndarray:
+    """Validate a user-supplied intrinsic covariance, shape (D, D).
+
+    NaN marks unknown entries.
+    """
+    cov = np.asarray(_fill_masked(cov), dtype=np.float64)
+    if cov.shape not in ((ndim,), (ndim, ndim)):
+        raise ValueError(f"color0_cov must have shape ({ndim},) or ({ndim}, {ndim})")
+    if cov.ndim == 1:
+        # 1-d input holds diagonal *variances* (documented semantics)
+        cov = np.diag(cov)
+    finite = np.where(np.isfinite(cov), cov, np.nan)
+    with np.errstate(invalid="ignore"):
+        if np.any(np.diag(finite) < 0):
+            raise ValueError("color0_cov must not have negative variances")
+        difference = np.abs(finite - finite.T)
+        if np.any(difference > 1e-8 * np.nanmax(np.abs(finite), initial=0.0)):
+            raise ValueError("color0_cov must be symmetric")
+    return cov
 
 
 def _check_basis(science: _ColorSpaceBase, control: _ColorSpaceBase) -> None:
@@ -154,7 +200,8 @@ def nicer(
         Intrinsic colors, shape (D,); alternative to a control field.
     color0_cov : ndarray, optional
         Intrinsic color covariance, shape (D, D), or variances, shape (D,);
-        zero if omitted.
+        zero if omitted. Must be symmetric without negative variances. NaN,
+        here and in `color0`, marks unknown values.
     min_dim : int
         Minimum number of observed colors required per source.
     control_method : str
@@ -162,9 +209,10 @@ def nicer(
         `control_field_statistics`) or "deconvolved" (see
         `deconvolved_control_statistics`).
 
-    Sources that use a color without control statistics get no estimate
-    (NaN), even if their other colors have them. For "deconvolved", this
-    includes combinations of colors that no control source covers.
+    Sources that use a color, or a pair of colors, without control statistics
+    get no estimate (NaN), even if their other colors have them. For
+    "deconvolved", this includes combinations of colors that no control source
+    covers.
 
     Returns
     -------
@@ -181,23 +229,17 @@ def nicer(
         if control_method == "sample":
             intrinsic_mean, intrinsic_cov = control_field_statistics(control)
         else:
-            intrinsic_mean, intrinsic_cov = deconvolved_control_statistics(control)
-            control_projections = stack_projections(control.pattern_groups())
+            intrinsic_mean, intrinsic_cov, control_projections = _deconvolved_fit(
+                control
+            )
     elif color0 is not None:
-        intrinsic_mean = np.asarray(color0, dtype=np.float64).ravel()
+        intrinsic_mean = np.asarray(_fill_masked(color0), dtype=np.float64).ravel()
         if intrinsic_mean.size != ndim:
             raise ValueError(f"color0 must have {ndim} entries")
         if color0_cov is None:
             intrinsic_cov = np.zeros((ndim, ndim))
         else:
-            intrinsic_cov = np.asarray(color0_cov, dtype=np.float64)
-            if intrinsic_cov.shape not in ((ndim,), (ndim, ndim)):
-                raise ValueError(
-                    f"color0_cov must have shape ({ndim},) or ({ndim}, {ndim})"
-                )
-            if intrinsic_cov.ndim == 1:
-                # 1-d input holds diagonal *variances* (documented semantics)
-                intrinsic_cov = np.diag(intrinsic_cov)
+            intrinsic_cov = _check_color0_cov(color0_cov, ndim)
     else:
         raise ValueError("Either a control field or intrinsic colors are required")
 
@@ -210,17 +252,17 @@ def nicer(
     extinction = np.full(science.n_sources, np.nan)
     variance = np.full(science.n_sources, np.nan)
 
-    # Colors without control statistics must not turn the others into NaN
-    # through 0 * NaN in the projections
-    unavailable = ~np.isfinite(intrinsic_mean)
-    intrinsic_mean = np.where(unavailable, 0.0, intrinsic_mean)
-    intrinsic_cov = np.where(
-        unavailable[:, None] | unavailable[None, :], 0.0, intrinsic_cov
-    )
+    # Unknown statistics must not turn the other colors into NaN through
+    # 0 * NaN in the projections
+    unknown_mean = ~np.isfinite(intrinsic_mean)
+    unknown_cov = ~np.isfinite(intrinsic_cov)
+    intrinsic_mean = np.where(unknown_mean, 0.0, intrinsic_mean)
+    intrinsic_cov = np.where(unknown_cov, 0.0, intrinsic_cov)
 
     for group in covered_groups(science, control_projections, min_dim, stacklevel=4):
         proj = group.projection
-        if np.any(proj[:, unavailable] != 0):
+        used = np.any(proj != 0, axis=0)
+        if unknown_mean[used].any() or unknown_cov[np.ix_(used, used)].any():
             continue  # no estimate without control statistics
         k = proj @ k_full
         # Total covariance per source: projected intrinsic + measurement

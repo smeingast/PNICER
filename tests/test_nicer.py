@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -131,6 +133,47 @@ class TestNicerBehavior:
         col = _colors(("J-H", "H-Ks"), ([1.0], [0.5]))
         with pytest.raises(ValueError, match="color0_cov must have shape"):
             col.nicer(color0=np.array([0.4, 0.2]), color0_cov=np.full(shape, 0.01))
+
+    @pytest.mark.parametrize(
+        "cov, match",
+        [
+            ([-0.005, 0.0], "negative"),
+            ([[0.1, 0.0], [0.0, -0.1]], "negative"),
+            ([np.nan, -0.1], "negative"),
+            ([[0.0, 99.0], [0.0, 0.0]], "symmetric"),
+            ([[0.1, 0.05], [0.04, 0.1]], "symmetric"),
+        ],
+    )
+    def test_invalid_color0_cov(self, cov, match):
+        """These gave estimates with a wrong or meaningless variance."""
+        col = _colors(("J-H", "H-Ks"), ([1.0], [0.5]))
+        with pytest.raises(ValueError, match=match):
+            col.nicer(color0=np.array([0.4, 0.2]), color0_cov=cov)
+
+    def test_roundoff_asymmetry_accepted(self):
+        col = _colors(("J-H", "H-Ks"), ([1.0], [0.5]))
+        cov = np.array([[0.01, 0.003], [0.003 * (1 + 1e-13), 0.02]])
+        cat = col.nicer(color0=np.array([0.4, 0.2]), color0_cov=cov)
+        assert np.isfinite(cat.extinction[0])
+
+    def test_unknown_statistics(self):
+        """NaN only affects the sources that need the value; it raised an
+        error for the sources that do not."""
+        nan = np.nan
+        col = _colors(("J-H", "H-Ks"), ([1.0, nan, 1.0], [nan, 0.5, 0.5]))
+        known = col.nicer(color0=[0.4, 0.2], color0_cov=[0.01, 0.02]).extinction
+        joint = [[0.01, nan], [nan, 0.02]]
+        for color0, cov, expected in (
+            ([0.4, 0.2], [0.01, nan], [True, False, False]),
+            ([0.4, 0.2], np.ma.array([0.01, 9.0], mask=[0, 1]), [True, False, False]),
+            ([nan, 0.2], [0.01, 0.02], [False, True, False]),
+            ([0.4, 0.2], joint, [True, True, False]),
+        ):
+            cat = col.nicer(color0=color0, color0_cov=cov)
+            np.testing.assert_array_equal(
+                cat.extinction, np.where(expected, known, np.nan)
+            )
+            np.testing.assert_array_equal(np.isfinite(cat.variance), expected)
 
 
 def _colors(names, values, errors=0.05):
@@ -309,6 +352,60 @@ class TestDeconvolvedControl:
         assert mean[0] > 0.7  # limits enter the sample statistics
         clean = self._photometry(rng, 20000)
         assert control_field_statistics(clean)[1][0, 0] > 2 * self.COV[0, 0]
+
+    @pytest.mark.parametrize(
+        "patterns",
+        [
+            [(1, 1, 1)],
+            [(1, 1, 0)],
+            [(1, 1, 0), (0, 1, 1)],
+            [(1, 1, 0), (0, 1, 1), (1, 0, 1)],
+            [(1, 0, 1)],
+        ],
+    )
+    def test_statistics_can_be_reused(self, rng, patterns):
+        """Unconstrained values were finite numbers, and gave plausible
+        extinctions for sources without a calibration."""
+        from pnicer.nicer import deconvolved_control_statistics
+
+        control = self._photometry(rng, 600)
+        mags = control.magnitudes
+        mags[~np.tile(np.array(patterns, bool), (600 // len(patterns), 1))] = np.nan
+        bands, law = control.band_names, {"J": 2.5, "H": 1.55, "Ks": 1.0}
+        control = Photometry(
+            dict(zip(bands, mags.T, strict=True)),
+            dict(zip(bands, control.magnitude_errors.T, strict=True)),
+            law,
+        )
+        color0, cov = deconvolved_control_statistics(control)
+        measured = [any(p[i] and p[i + 1] for p in patterns) for i in range(2)]
+        np.testing.assert_array_equal(np.isfinite(color0), measured)
+        np.testing.assert_array_equal(np.isfinite(np.diag(cov)), measured)
+        assert (
+            np.isfinite(cov[0, 1])
+            == np.isfinite(cov[1, 0])
+            == (patterns == [(1, 1, 1)])
+        )
+
+        star = np.array([[16.3, 14.75, 14.0]] * 4)
+        star[1, 2] = star[2, 0] = star[3, 1] = np.nan
+        science = Photometry(
+            dict(zip(bands, star.T, strict=True)),
+            dict.fromkeys(bands, np.full(4, 0.03)),
+            law,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            direct = science.nicer(control, control_method="deconvolved")
+        reused = science.nicer(color0=color0, color0_cov=cov)
+        expected = direct.extinction
+        if patterns == [(1, 0, 1)]:  # J - Ks does not follow from its parts
+            assert np.isfinite(expected).tolist() == [False, False, False, True]
+            expected = np.full(4, np.nan)
+        elif len(patterns) == 3:
+            assert np.isfinite(expected).tolist() == [False, True, True, True]
+            expected[3] = np.nan
+        np.testing.assert_array_equal(reused.extinction, expected)
 
     def test_variance_is_calibrated(self, rng):
         """With the noise removed, the variance matches the actual scatter."""

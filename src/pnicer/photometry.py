@@ -250,7 +250,8 @@ class _ColorSpaceBase:
             Intrinsic colors, shape (D,), used when no control field is given.
         color0_cov : ndarray, optional
             Covariance of the intrinsic colors, shape (D, D) or (D,) for a
-            diagonal. Zero if omitted.
+            diagonal. Zero if omitted. NaN marks unknown values, here and in
+            `color0`; sources that need them get no estimate.
         min_dim : int
             Minimum number of observed colors required per source.
         control_method : str
@@ -357,6 +358,11 @@ def stack_projections(groups: list[PatternGroup]) -> np.ndarray:
     return stack
 
 
+def row_spaces(projections: np.ndarray) -> np.ndarray:
+    """Orthogonal projectors onto the row spaces of (n, D, D) projections."""
+    return np.linalg.pinv(projections) @ projections
+
+
 def covered_groups(
     science: _ColorSpaceBase,
     control_projections: np.ndarray | None,
@@ -385,8 +391,7 @@ def covered_groups(
     groups = science.pattern_groups(min_dim=min_dim)
     if control_projections is None:
         return groups
-    # Orthogonal projectors onto the row spaces
-    spaces = np.linalg.pinv(control_projections) @ control_projections
+    spaces = row_spaces(control_projections)
     names = getattr(science, "band_names", science.color_names)
     covered, missing = [], []
     for group in groups:
