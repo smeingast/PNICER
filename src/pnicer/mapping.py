@@ -263,16 +263,18 @@ def build_map(
     map_var = np.full(n_pixels, np.nan)
     map_num = np.zeros(n_pixels, dtype=np.int64)
     map_rho = np.full(n_pixels, np.nan)
-    map_density = np.zeros(n_pixels)
+    map_density = np.full(n_pixels, np.nan)
     map_neff = np.zeros(n_pixels)
     # Factor from summed weights to sources per square degree
     peak = _kernel_weights(np.zeros(1), metric=metric, bandwidth=bandwidth)[0]
     per_area = 1.0 / (peak * _kernel_area(metric, bandwidth))
 
+    # Pixels outside the projection (corners of all-sky maps) have no position
+    on_sky = np.flatnonzero(np.isfinite(grid_xyz).all(axis=1))
     block_size = 1 << 14
-    for start in range(0, n_pixels, block_size):
-        block = slice(start, min(start + block_size, n_pixels))
-        n_block = block.stop - block.start
+    for start in range(0, on_sky.size, block_size):
+        block = on_sky[start : start + block_size]
+        n_block = block.size
         neighbors = tree.query_ball_point(grid_xyz[block], r=chord, workers=-1)
         lengths = np.fromiter(
             (len(n) for n in neighbors), dtype=np.int64, count=n_block

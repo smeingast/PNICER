@@ -351,6 +351,16 @@ class TestDensityAndEffectiveNumber:
 
 
 class TestCoordinates:
+    def test_all_sky_map(self, rng):
+        """Corners of the AIT projection have no sky position."""
+        lon, z = rng.uniform(0, 360, 3000), rng.uniform(-1, 1, 3000)
+        coords = SkyCoord(lon, np.degrees(np.arcsin(z)), frame="galactic", unit="deg")
+        emap = ExtinctionCatalog(np.ones(3000), np.ones(3000), coords).build_map(5.0)
+        assert "AIT" in emap.map_header["CTYPE1"]
+        assert np.isnan(emap.map_ext[0, 0]) and np.isnan(emap.map_density[0, 0])
+        ny, nx = emap.shape
+        assert np.isclose(emap.map_ext[ny // 2, nx // 2], 1.0)
+
     def test_distances_ignored(self, rng):
         """Coordinates with distances must give the same map as without."""
         from astropy import units as u
