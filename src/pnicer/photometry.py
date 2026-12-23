@@ -32,6 +32,9 @@ __all__ = ["Colors", "PatternGroup", "Photometry"]
 # stay well below the variances of the other bands.
 _MAX_ERROR = 1e3
 
+# The detection patterns are encoded as bits of signed 64-bit integers
+_MAX_FEATURES = 62
+
 
 def _valid_errors(errors: np.ndarray) -> np.ndarray:
     """Mask of usable 1-sigma errors: positive and at most `_MAX_ERROR`."""
@@ -407,6 +410,8 @@ class Photometry(_ColorSpaceBase):
         names = tuple(magnitudes.keys())
         if len(names) < 2:
             raise ValueError("At least two bands are required")
+        if len(names) > _MAX_FEATURES:
+            raise ValueError(f"At most {_MAX_FEATURES} bands are supported")
         for source, label in ((errors, "errors"), (extinction, "extinction")):
             missing = set(names) - set(source.keys())
             if missing:
@@ -628,6 +633,8 @@ class Colors(_ColorSpaceBase):
         names = tuple(colors.keys())
         if len(names) < 1:
             raise ValueError("At least one color is required")
+        if len(names) > _MAX_FEATURES:
+            raise ValueError(f"At most {_MAX_FEATURES} colors are supported")
         for source, label in ((errors, "errors"), (reddening, "reddening")):
             missing = set(names) - set(source.keys())
             if missing:

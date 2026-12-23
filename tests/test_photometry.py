@@ -243,6 +243,26 @@ class TestMaskedInput:
         np.testing.assert_allclose(phot.coordinates.ra.deg, [10.5, 11.0])
 
 
+@pytest.mark.parametrize("cls", [Photometry, Colors])
+def test_number_of_features(cls):
+    """The patterns are bit masks, which collided beyond 64 features."""
+
+    def build(n):
+        names = [f"x{i}" for i in range(n)]
+        values = {name: np.array([1.0, np.nan]) for name in names}
+        values[names[0]] = values[names[-1]] = np.ones(2)
+        return cls(
+            values,
+            dict.fromkeys(names, np.full(2, 0.1)),
+            dict(zip(names, np.linspace(2, 1, n), strict=True)),
+        )
+
+    keys = [group.key for group in build(62).pattern_groups()]
+    assert keys == [(0, 61), tuple(range(62))]
+    with pytest.raises(ValueError, match="At most 62"):
+        build(63)
+
+
 class TestColors:
     def test_pattern_selection(self):
         col = Colors(
