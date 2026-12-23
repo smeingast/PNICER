@@ -180,6 +180,27 @@ class TestControlBasis:
         with pytest.warns(UserWarning, match="differ from model"):
             science.pnicer(model)
 
+    @pytest.mark.parametrize("names", [("K", "H", "J"), ("H", "J", "K")])
+    def test_shared_bands_at_other_positions_rejected(self, rng, names):
+        """One band under another name must not disable the check."""
+        law = {"J": 2.5, "H": 1.55, "K": 1.0, "Ks": 1.0}
+        k = rng.normal(14, 1, 300)
+        mags = {"J": k + 0.6, "H": k + 0.2, "K": k, "Ks": k}
+        errs = dict.fromkeys(mags, np.full(300, 0.05))
+        control = Photometry({b: mags[b] for b in ("J", "H", "Ks")}, errs, law)
+        model = control.fit_intrinsic_colors(n_components=1, completeness=None)
+        science = Photometry({b: mags[b] for b in names}, errs, law)
+        with pytest.raises(ValueError, match="band order"):
+            science.nicer(control)
+        with pytest.raises(ValueError, match="band order"):
+            science.pnicer(model)
+        # In the same order, the band with another name only causes a warning
+        science = Photometry({b: mags[b] for b in ("J", "H", "K")}, errs, law)
+        with pytest.warns(UserWarning, match="differ from control"):
+            science.nicer(control)
+        with pytest.warns(UserWarning, match="differ from model"):
+            science.pnicer(model)
+
     def test_different_names_warn(self, rng):
         jh, hk = rng.normal(0.6, 0.1, 500), rng.normal(0.2, 0.05, 500)
         science = _colors(("J-H", "H-Ks"), (jh, hk))

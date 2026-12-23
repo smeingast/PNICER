@@ -412,13 +412,16 @@ def check_band_order(
     """Reject science data with the bands of `reference` in another order.
 
     The colors are formed from consecutive bands, so that another order gives
-    other colors; their names alone do not show that they are related. Inputs
-    without band names are not checked.
+    other colors; their names alone do not show that they are related. Bands
+    are matched by position, and some may have another name in `reference`,
+    but those with the same name must have the same position. Inputs without
+    band names are not checked.
     """
     names = getattr(science, "band_names", None)
-    if names is None or band_names is None or names == band_names:
+    if names is None or band_names is None:
         return
-    if sorted(names) == sorted(band_names):
+    shared = set(names) & set(band_names)
+    if any(names.index(name) != band_names.index(name) for name in shared):
         raise ValueError(
             f"Science band order {names} does not match the {reference}'s {band_names}"
         )
