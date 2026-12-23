@@ -578,8 +578,11 @@ class IntrinsicColorModel:
             Sect. 2.6); requires `supports_adaptive`.
         adaptive_method : str
             "exact" (default): extinction-dependent component weights enter
-            the likelihood itself; per-component moments are integrated by
-            Gauss-Hermite quadrature. "iterative": the published scheme of
+            the likelihood itself. The result is a Gaussian mixture with the
+            weights, means, and variances of the actual components, which are
+            integrated by Gauss-Hermite quadrature; it is an approximation
+            of the density if the weights change within the width of a
+            component. "iterative": the published scheme of
             Lombardi (2018), which re-weights the mixture with the previous
             posterior; can bias broad posteriors (see
             `pnicer.posterior.exact_adaptive_posterior`).
@@ -711,9 +714,9 @@ class IntrinsicColorModel:
         over the grid. The values do not contain the cell widths, so that sums
         over the grid only approximate integrals if its spacing is uniform.
         With ``adaptive=True`` the extinction-dependent component weights
-        enter the likelihood itself, the "exact" counterpart of the iterative
-        scheme, useful for validation; `a_grid` must then be strictly
-        increasing.
+        enter the likelihood itself. Unlike `posterior` with its "exact"
+        method, this gives the actual shape of the density at the points of
+        `a_grid`, which must then be strictly increasing.
         """
         self._check_science(science)
         science_completeness = self._check_science_completeness(

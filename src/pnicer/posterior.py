@@ -333,14 +333,22 @@ def exact_adaptive_posterior(
     extinction_vector: np.ndarray | None,
     n_quad: int = 15,
 ) -> ExtinctionPosterior:
-    """Adaptive posterior with extinction-dependent weights, evaluated exactly.
+    """Adaptive posterior with extinction-dependent weights in the likelihood.
 
     The population correction makes the mixture weights functions of the
     extinction itself: p(A | c) ~ sum_k g_k w_k(A) N(A; A_k, sigma_k^2),
     with g_k the per-source geometry amplitudes. Each component's integral,
     mean, and variance against w_k(A) are computed by Gauss-Hermite
-    quadrature (w_k tabulated on `a_table`), yielding a moment-matched
-    Gaussian-mixture representation of the exact posterior.
+    quadrature (w_k tabulated on `a_table`). The result is a Gaussian mixture
+    with these moments.
+
+    Two approximations are involved, both negligible if w_k(A) changes slowly
+    over the width sigma_k. The product w_k(A) N(A; A_k, sigma_k^2) is not a
+    Gaussian, so the density has another shape than the actual posterior,
+    although the same mean and variance. And the moments themselves carry the
+    error of a quadrature with `n_quad` nodes, which matters where w_k(A) drops
+    abruptly, for instance at a completeness limit much sharper than sigma_k.
+    `IntrinsicColorModel.posterior_grid` evaluates p(A | c) directly.
 
     This avoids the runaway re-weighting the iterative scheme of Lombardi
     (2018, Sect. 2.6) can show for broad posteriors, where averaging the

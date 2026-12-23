@@ -666,8 +666,13 @@ class Colors(_ColorSpaceBase):
 
     Use this when only colors (not band magnitudes) are available. Each color
     is treated as an independent measurement: missing colors simply drop that
-    dimension (no chaining), and error covariances are diagonal. The adaptive
-    population correction is unavailable without magnitudes.
+    dimension (no chaining), and error covariances are diagonal.
+
+    The adaptive population correction requires a model fitted to band
+    magnitudes. For colors as science data, it does not know the detected
+    bands and the extinction law of the bands. All sources then share the
+    population weights of the whole control field, for the extinction law of
+    the control field (as with ``pattern_conditioned=False``).
 
     Parameters
     ----------
