@@ -181,6 +181,67 @@ class TestMaskedInput:
         assert not phot.observed_bands[1, 0]
         assert not phot.observed_bands[2, 1]
 
+    @pytest.mark.parametrize("mask", [[False, True, False], False])
+    @pytest.mark.parametrize("kind", ["quantity", "column", "plain"])
+    @pytest.mark.parametrize("lon_unit", ["rad", "hourangle", "deg"])
+    def test_masked_coordinates(self, lon_unit, kind, mask):
+        """Masked positions become NaN; the others keep the column's unit."""
+        from astropy import units as u
+        from astropy.table import MaskedColumn, QTable, Table
+        from astropy.utils.masked import Masked
+
+        n = 3
+        factor = {"rad": 180 / np.pi, "hourangle": 15.0, "deg": 1.0}[lon_unit]
+        lon, lat = np.array([1.0, 2.0, 3.0]), np.array([0.1, -999.0, 0.3])
+        table = QTable() if kind == "quantity" else Table()
+        for name in ("jm", "je", "hm", "he", "km", "ke"):
+            table[name] = np.ones(n)
+        if not np.any(mask):
+            lat[1] = 0.2
+        if kind == "quantity":
+            table["ra"] = Masked(lon * u.Unit(lon_unit), mask=mask)
+            table["dec"] = Masked(lat * u.rad, mask=mask)
+            lat_factor = 180 / np.pi
+        elif kind == "column":
+            table["ra"] = MaskedColumn(lon, mask=mask, unit=lon_unit)
+            table["dec"] = MaskedColumn(lat, mask=mask, unit="rad")
+            lat_factor = 180 / np.pi
+        else:  # without a unit of its own, `unit` applies
+            table["ra"] = MaskedColumn(lon, mask=mask)
+            table["dec"] = MaskedColumn(lat, mask=mask)
+            lat_factor = factor
+        phot = Photometry.from_table(
+            table,
+            bands=self._bands,
+            extinction=self._law,
+            lon="ra",
+            lat="dec",
+            unit=lon_unit if kind == "plain" else "deg",
+        )
+        hidden = np.broadcast_to(mask, n)
+        coords = phot.coordinates
+        np.testing.assert_allclose(
+            np.asarray(coords.ra.deg), np.where(hidden, np.nan, lon * factor)
+        )
+        np.testing.assert_allclose(
+            np.asarray(coords.dec.deg), np.where(hidden, np.nan, lat * lat_factor)
+        )
+
+    def test_masked_table_with_sexagesimal_strings(self):
+        from astropy.table import MaskedColumn
+
+        table = {name: np.ones(2) for name in ("jm", "je", "km", "ke")}
+        table["ra"] = MaskedColumn(["10d30m", "11d"], mask=False)
+        table["dec"] = MaskedColumn(["-5d", "-6d"], mask=False)
+        phot = Photometry.from_table(
+            table,
+            bands={"J": ("jm", "je"), "Ks": ("km", "ke")},
+            extinction=self._law,
+            lon="ra",
+            lat="dec",
+        )
+        np.testing.assert_allclose(phot.coordinates.ra.deg, [10.5, 11.0])
+
 
 class TestColors:
     def test_pattern_selection(self):

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from astropy.coordinates import SkyCoord
+from astropy.units import Quantity
 
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
@@ -79,6 +80,15 @@ def _fill_masked(values):
     data = np.array(getattr(values, "unmasked", values), dtype=np.float64)
     data[np.broadcast_to(np.asarray(mask), data.shape)] = np.nan
     return data
+
+
+def _fill_masked_angles(values):
+    """Like `_fill_masked`, but keeps the unit of a coordinate column."""
+    if not np.any(getattr(values, "mask", False)):
+        return getattr(values, "unmasked", values)  # also sexagesimal strings
+    filled = _fill_masked(values)
+    unit = getattr(values, "unit", None)
+    return filled if filled is values or unit is None else Quantity(filled, unit)
 
 
 def _as_2d_float(
@@ -444,7 +454,7 @@ class Photometry(_ColorSpaceBase):
         frame : str
             Coordinate frame, e.g. "icrs" or "galactic".
         unit : str
-            Unit of the coordinate columns.
+            Unit of coordinate columns that do not carry their own unit.
         """
         magnitudes = {
             name: np.asarray(_fill_masked(table[m])) for name, (m, _) in bands.items()
@@ -454,11 +464,12 @@ class Photometry(_ColorSpaceBase):
         }
         coordinates = None
         if lon is not None and lat is not None:
-            lon_deg, lat_deg = _fill_masked(table[lon]), _fill_masked(table[lat])
+            lon_col = _fill_masked_angles(table[lon])
+            lat_col = _fill_masked_angles(table[lat])
             kw = (
-                {"l": lon_deg, "b": lat_deg}
+                {"l": lon_col, "b": lat_col}
                 if frame == "galactic"
-                else {"ra": lon_deg, "dec": lat_deg}
+                else {"ra": lon_col, "dec": lat_col}
             )
             coordinates = SkyCoord(frame=frame, unit=unit, **kw)
         return cls(
