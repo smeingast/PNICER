@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from pnicer.linalg import batched_cholesky, solve_lower, solve_upper
+
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
     from pnicer.photometry import _ColorSpaceBase
@@ -28,21 +30,39 @@ def control_field_statistics(
     """Mean and covariance of the control-field colors.
 
     Uses all pairwise-complete observations (matching the legacy
-    implementation based on masked-array statistics).
+    implementation based on masked-array statistics). Such a covariance need
+    not be positive definite when the colors come from different sources; it
+    is then replaced by the nearest one that is. Pairs of colors without
+    common sources count as uncorrelated.
 
     Returns
     -------
     color0 : ndarray, shape (D,)
+        NaN for colors the control field does not measure.
     cov : ndarray, shape (D, D)
+        NaN in the rows and columns of these colors.
     """
     colors = control.raw_colors  # (N, D), NaN = missing value
-    color0 = np.nanmean(colors, axis=0)
-    masked = np.ma.masked_invalid(colors.T)
-    cov = np.ma.cov(masked)
-    if colors.shape[1] == 1:
-        cov = np.array([[float(cov)]])
-    else:
-        cov = np.asarray(cov)
+    measured = np.isfinite(colors).sum(axis=0) > 1
+    color0 = np.full(colors.shape[1], np.nan)
+    cov = np.full((colors.shape[1], colors.shape[1]), np.nan)
+    if not measured.any():
+        raise ValueError("The control field has no color measurements")
+    color0[measured] = np.nanmean(colors[:, measured], axis=0)
+    masked = np.ma.masked_invalid(colors[:, measured].T)
+    sample = np.atleast_2d(np.ma.filled(np.ma.cov(masked), 0.0))
+
+    eigval, eigvec = np.linalg.eigh(sample)
+    floor = 1e-6 * eigval[-1]
+    if eigval[0] < -1e-12 * abs(eigval[-1]):
+        warnings.warn(
+            "The pairwise control-field covariance is not positive definite; "
+            "using the nearest positive definite matrix",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        sample = (eigvec * np.maximum(eigval, floor)) @ eigvec.T
+    cov[np.ix_(measured, measured)] = sample
     return color0, cov
 
 
@@ -122,15 +142,27 @@ def nicer(
     extinction = np.full(science.n_sources, np.nan)
     variance = np.full(science.n_sources, np.nan)
 
+    # Colors without control statistics must not turn the others into NaN
+    # through 0 * NaN in the projections
+    unavailable = ~np.isfinite(intrinsic_mean)
+    intrinsic_mean = np.where(unavailable, 0.0, intrinsic_mean)
+    intrinsic_cov = np.where(
+        unavailable[:, None] | unavailable[None, :], 0.0, intrinsic_cov
+    )
+
     for group in science.pattern_groups(min_dim=min_dim):
         proj = group.projection
+        if np.any(proj[:, unavailable] != 0):
+            continue  # no estimate without control statistics
         k = proj @ k_full
         # Total covariance per source: projected intrinsic + measurement
         cov = proj @ intrinsic_cov @ proj.T + group.covariances
-        cov_inv = np.linalg.inv(cov)
         # b = C^-1 k / (k^T C^-1 k); A = b . (c - c0); Var = 1 / (k^T C^-1 k)
-        upper = cov_inv @ k  # (n, d)
+        chol = batched_cholesky(cov)
+        rhs = np.broadcast_to(k, group.colors.shape)
+        upper = solve_upper(chol, solve_lower(chol, rhs))  # (n, d)
         lower = upper @ k  # (n,)
+        lower[lower <= 1e-30] = np.nan  # no reddening in the observed colors
         deviation = group.colors - proj @ intrinsic_mean
         with np.errstate(divide="ignore", invalid="ignore"):
             extinction[group.indices] = np.sum(upper * deviation, axis=-1) / lower

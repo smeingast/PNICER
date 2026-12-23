@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from pnicer import Colors
+from pnicer import Colors, Photometry
 
 
 class TestNicerRegression:
@@ -152,3 +152,46 @@ class TestControlBasis:
         control = _colors(("Y-J", "H-Ks"), (jh, hk))
         with pytest.warns(UserWarning, match="differ from control"):
             science.nicer(control)
+
+
+class TestSparseControl:
+    """Control fields whose colors come from different sources."""
+
+    def test_unmeasured_color(self, rng):
+        """A control field without Ks still calibrates J - H."""
+        n = 400
+        mags = {"J": rng.normal(15.0, 0.1, n), "H": rng.normal(14.4, 0.1, n)}
+        mags["Ks"] = np.full(n, np.nan)
+        errs = {b: np.full(n, 0.05) for b in mags}
+        law = {"J": 2.5, "H": 1.55, "Ks": 1.0}
+        control = Photometry(mags, errs, law)
+        estimate = control.nicer(control)
+        assert abs(estimate.extinction.mean()) < 1e-10
+        # Sources that need the unmeasured color get no estimate
+        full = Photometry({**mags, "Ks": np.full(n, 14.2)}, errs, law)
+        mixed = full.nicer(control)
+        assert np.isnan(mixed.extinction).all() and np.isnan(mixed.variance).all()
+
+    def test_indefinite_covariance(self, rng):
+        """Three colors measured in pairs by disjoint sources: the pairwise
+        covariance has a negative eigenvalue."""
+        n = 1000
+        base = rng.normal(0, 1, (3, n))
+        nan = np.full(n, np.nan)
+        a = np.concatenate([base[0], base[1], nan])
+        b = np.concatenate([base[0], nan, base[2]])
+        c = np.concatenate([nan, base[1], -base[2]])
+        control = _colors(("a", "b", "c"), (a, b, c))
+        raw = np.ma.cov(np.ma.masked_invalid(control.raw_colors.T))
+        assert np.linalg.eigvalsh(np.asarray(raw))[0] < -0.5
+        science = _colors(("a", "b", "c"), rng.normal(0, 1, (3, 50)))
+        with pytest.warns(RuntimeWarning, match="not positive definite"):
+            cat = science.nicer(control)
+        assert np.all(cat.variance > 0)
+        assert np.isfinite(cat.extinction).all()
+
+    def test_no_reddening(self):
+        """A color without reddening gives no estimate, not an infinite one."""
+        col = Colors({"a": np.array([1.0])}, {"a": np.array([0.1])}, {"a": 0.0})
+        cat = col.nicer(color0=np.array([0.5]))
+        assert np.isnan(cat.extinction[0]) and np.isnan(cat.variance[0])
