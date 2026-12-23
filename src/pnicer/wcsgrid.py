@@ -7,7 +7,13 @@ from astropy import wcs
 from astropy.coordinates import ICRS, Galactic, SkyCoord
 from astropy.io import fits
 
-__all__ = ["centroid_sphere", "data2grid", "distance_sky", "skycoord2header"]
+__all__ = [
+    "centroid_sphere",
+    "data2grid",
+    "distance_sky",
+    "skycoord2header",
+    "unit_vectors",
+]
 
 
 def distance_sky(
@@ -25,11 +31,19 @@ def distance_sky(
     return np.degrees(dis)
 
 
+def unit_vectors(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """Cartesian unit vectors, shape (N, 3), of positions in degrees."""
+    lon, lat = np.radians(lon), np.radians(lat)
+    return np.column_stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
+    )
+
+
 def centroid_sphere(skycoord: SkyCoord) -> SkyCoord:
-    """Centroid of coordinates on the unit sphere."""
-    good = np.isfinite(skycoord.spherical.lon) & np.isfinite(skycoord.spherical.lat)
-    xyz = skycoord[good].cartesian.xyz.value
-    mean = xyz.mean(axis=1)
+    """Centroid of coordinates on the unit sphere (distances are ignored)."""
+    lon, lat = skycoord.spherical.lon.degree, skycoord.spherical.lat.degree
+    good = np.isfinite(lon) & np.isfinite(lat)
+    mean = unit_vectors(lon[good], lat[good]).mean(axis=0)
     mean /= np.sqrt(np.sum(mean**2))
     lon = np.arctan2(mean[1], mean[0])
     if lon < 0:

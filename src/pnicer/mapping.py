@@ -19,7 +19,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
-from pnicer.wcsgrid import data2grid, distance_sky
+from pnicer.wcsgrid import data2grid, distance_sky, unit_vectors
 
 if TYPE_CHECKING:
     from astropy.units import Quantity
@@ -153,15 +153,9 @@ def build_map(
     src_lon = catalog.coordinates.spherical.lon.degree
     src_lat = catalog.coordinates.spherical.lat.degree
     src_ok = np.flatnonzero(np.isfinite(src_lon) & np.isfinite(src_lat))
-    tree = cKDTree(catalog.coordinates.cartesian.xyz.value.T[src_ok])
+    tree = cKDTree(unit_vectors(src_lon[src_ok], src_lat[src_ok]))
     flat_lon, flat_lat = grid_lon.ravel(), grid_lat.ravel()
-    grid_xyz = np.column_stack(
-        [
-            np.cos(np.radians(flat_lat)) * np.cos(np.radians(flat_lon)),
-            np.cos(np.radians(flat_lat)) * np.sin(np.radians(flat_lon)),
-            np.sin(np.radians(flat_lat)),
-        ]
-    )
+    grid_xyz = unit_vectors(flat_lon, flat_lat)
     chord = 2.0 * np.sin(np.radians(r_mask) / 2.0)
 
     map_ext = np.full(n_pixels, np.nan)

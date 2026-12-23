@@ -222,6 +222,26 @@ class TestDensityPlane:
         np.testing.assert_array_equal(a.map_num, b.map_num)
 
 
+class TestCoordinates:
+    def test_distances_ignored(self, rng):
+        """Coordinates with distances must give the same map as without."""
+        from astropy import units as u
+
+        catalog = _small_catalog(rng)
+        lon, lat = catalog.coordinates.l, catalog.coordinates.b
+        distance = rng.uniform(50, 5000, 400) * u.pc
+        with_distance = ExtinctionCatalog(
+            catalog.extinction,
+            catalog.variance,
+            SkyCoord(lon, lat, distance, frame="galactic"),
+        )
+        plain = catalog.build_map(bandwidth=6 / 60)
+        emap = with_distance.build_map(bandwidth=6 / 60)
+        assert emap.map_header["CRVAL1"] == plain.map_header["CRVAL1"]
+        assert np.isfinite(plain.map_ext).any()
+        np.testing.assert_allclose(emap.map_ext, plain.map_ext, rtol=1e-12)
+
+
 class TestClippingRoundoff:
     """Zero scatter must not clip sources through floating-point roundoff."""
 
