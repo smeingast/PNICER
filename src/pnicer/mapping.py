@@ -185,6 +185,8 @@ def build_map(
     """
     from astropy.units import Quantity, deg
 
+    from pnicer import __version__
+
     if isinstance(bandwidth, Quantity):
         bandwidth = float(bandwidth.to_value(deg))
     if not (np.isfinite(bandwidth) and bandwidth > 0):
@@ -230,6 +232,7 @@ def build_map(
     n_pixels = grid_lon.size
 
     prime_header = fits.Header()
+    prime_header["PNICER"] = (__version__, "PNICER version")
     prime_header["BWIDTH"] = (bandwidth, "Bandwidth of kernel (degrees)")
     prime_header["METRIC"] = (metric, "Metric used to create this map")
     if header is None:
@@ -372,7 +375,9 @@ def _aggregate_median(ext, var, pixel_idx, n_pixels):
     """Median per pixel and its variance (legacy 'median' metric).
 
     The variance is the large-sample value for a Gaussian parent,
-    (pi / 2) (1.4826 MAD)^2 / n, with MAD the median absolute deviation. It is
+    (pi / 2) (1.4826 MAD)^2 / n, with MAD the median absolute deviation, and
+    assumes independent sources. For two sources it is on average about 1.7
+    times too large, from five sources on accurate to about 10 percent. It is
     undefined for a single source.
     """
     map_ext = np.full(n_pixels, np.nan)
@@ -487,7 +492,10 @@ class ExtinctionMap:
     Parameters
     ----------
     map_ext, map_var : ndarray
-        2-d extinction and variance maps.
+        2-d extinction and variance maps. For the median metric, the variance
+        follows from the scatter of the sources in the pixel (files written
+        before version 2.2, which lack the card PNICER in the primary header,
+        contain the median absolute deviation instead).
     map_num : ndarray
         Number of sources with positive weight per pixel.
     map_rho : ndarray
@@ -497,15 +505,20 @@ class ExtinctionMap:
     map_header : fits.Header
         WCS header of the pixel grid.
     prime_header : fits.Header, optional
-        Metadata header (bandwidth, metric, sampling, NICEST flag).
+        Metadata header (PNICER version, bandwidth, metric, sampling, NICEST
+        and clipping parameters).
     map_density : ndarray, optional
         Observed surface density in sources per square degree: all sources
         with an extinction estimate, smoothed with the kernel normalized over
         its area, before clipping and without the NICEST weight. Not
-        corrected for survey edges.
+        corrected for survey edges. The kernel area is that on a flat sky,
+        which makes the density up to 0.02 percent too low for a bandwidth of 1
+        degree; not meant for bandwidths of tens of degrees.
     map_neff : ndarray, optional
         Effective number of sources, (sum W)^2 / sum W^2 for the final
-        weights W (kernel, inverse variance, NICEST).
+        weights W (kernel, inverse variance, NICEST), after clipping. A
+        measure of how evenly the weights are distributed; the derivatives of
+        the NICEST estimator, which enter `map_var`, are not included.
     """
 
     def __init__(

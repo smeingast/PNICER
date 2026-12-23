@@ -140,7 +140,11 @@ class ExtinctionCatalog:
         variance, or with variance <= 0, are ignored in all map planes; the
         "average" and "median" metrics use every source with a finite
         extinction. The variance of an "average" pixel is NaN if any of the
-        averaged sources has a non-finite or negative variance.
+        averaged sources has a non-finite or negative variance. The variance
+        of a "median" pixel is the large-sample value for independent sources
+        with Gaussian scatter, estimated from their median absolute deviation:
+        about 1.7 times too large for two sources, accurate to about 10
+        percent from five, and NaN for one.
 
         Returns
         -------

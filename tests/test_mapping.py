@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
 
+import pnicer
 from pnicer import ExtinctionCatalog, ExtinctionMap
 from pnicer.wcsgrid import distance_sky
 
@@ -729,6 +730,17 @@ class TestMedianVariance:
         map_ext, map_var, *_ = _aggregate_median(ext, None, pix, n_pixels)
         assert np.isclose(np.sqrt(np.mean(map_var)), np.std(map_ext), rtol=0.05)
 
+    @pytest.mark.parametrize("n, ratio", [(2, 1.73), (5, 1.0), (10, 1.08), (30, 1.04)])
+    def test_documented_accuracy(self, rng, n, ratio):
+        """Mean variance relative to the true one for few sources."""
+        from pnicer.mapping import _aggregate_median
+
+        n_pixels = 20000
+        ext = rng.normal(0.5, 0.3, n_pixels * n)
+        pix = np.repeat(np.arange(n_pixels), n)
+        map_ext, map_var, *_ = _aggregate_median(ext, None, pix, n_pixels)
+        assert np.isclose(np.mean(map_var) / np.var(map_ext), ratio, atol=0.1)
+
     def test_single_source_has_no_scatter(self):
         from pnicer.mapping import _aggregate_median
 
@@ -748,6 +760,7 @@ class TestFitsRoundTrip:
         np.testing.assert_array_equal(loaded.map_ext, emap.map_ext)
         np.testing.assert_array_equal(loaded.map_var, emap.map_var)
         np.testing.assert_array_equal(loaded.map_num, emap.map_num)
+        assert loaded.prime_header["PNICER"] == pnicer.__version__
         assert loaded.prime_header["METRIC"] == "gaussian"
         assert loaded.prime_header["NICEST"] is False
 
