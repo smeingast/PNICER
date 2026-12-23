@@ -10,6 +10,7 @@ exactly by projecting the problem onto each source's observed color subspace
 
 from __future__ import annotations
 
+import warnings
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -45,6 +46,25 @@ def control_field_statistics(
     return color0, cov
 
 
+def _check_basis(science: _ColorSpaceBase, control: _ColorSpaceBase) -> None:
+    """Require the same color axes in the science and control fields."""
+    if control.n_colors != science.n_colors:
+        raise ValueError("Science and control color spaces differ")
+    if science.color_names != control.color_names:
+        if set(science.color_names) == set(control.color_names):
+            # Axes are misaligned and the result would be silently wrong
+            raise ValueError(
+                f"Science color order {science.color_names} does not match the "
+                f"control field's {control.color_names}"
+            )
+        warnings.warn(
+            f"Science colors {science.color_names} differ from control colors "
+            f"{control.color_names}",
+            UserWarning,
+            stacklevel=4,
+        )
+
+
 def nicer(
     science: _ColorSpaceBase,
     control: _ColorSpaceBase | None = None,
@@ -77,8 +97,7 @@ def nicer(
 
     ndim = science.n_colors
     if control is not None:
-        if control.n_colors != ndim:
-            raise ValueError("Science and control color spaces differ")
+        _check_basis(science, control)
         intrinsic_mean, intrinsic_cov = control_field_statistics(control)
     elif color0 is not None:
         intrinsic_mean = np.asarray(color0, dtype=np.float64).ravel()

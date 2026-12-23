@@ -124,3 +124,31 @@ class TestNicerBehavior:
         full = col.nicer(color0=c0, color0_cov=np.diag([0.04, 0.02]))
         np.testing.assert_allclose(diag.extinction, full.extinction)
         np.testing.assert_allclose(diag.variance, full.variance)
+
+
+def _colors(names, values, errors=0.05):
+    values = [np.asarray(v, dtype=float) for v in values]
+    reddening = {"J-H": 0.95, "H-Ks": 0.55}
+    return Colors(
+        colors=dict(zip(names, values, strict=True)),
+        errors={n: np.full(values[0].size, errors) for n in names},
+        reddening={n: reddening.get(n, 1.0) for n in names},
+    )
+
+
+class TestControlBasis:
+    def test_swapped_colors_rejected(self, rng):
+        """The control statistics are matched by position: swapped axes gave
+        a wrong extinction without any message."""
+        jh, hk = rng.normal(0.6, 0.1, 500), rng.normal(0.2, 0.05, 500)
+        science = _colors(("J-H", "H-Ks"), (jh, hk))
+        swapped = _colors(("H-Ks", "J-H"), (hk, jh))
+        with pytest.raises(ValueError, match="color order"):
+            science.nicer(swapped)
+
+    def test_different_names_warn(self, rng):
+        jh, hk = rng.normal(0.6, 0.1, 500), rng.normal(0.2, 0.05, 500)
+        science = _colors(("J-H", "H-Ks"), (jh, hk))
+        control = _colors(("Y-J", "H-Ks"), (jh, hk))
+        with pytest.warns(UserWarning, match="differ from control"):
+            science.nicer(control)
