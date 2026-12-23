@@ -255,6 +255,28 @@ class TestExactVsGrid:
         assert np.percentile(diff, 95) < 0.05
 
 
+class TestExtinctionLaw:
+    def test_science_law_used_throughout(self, population_model):
+        """With a science law differing from the control field's, the dimming
+        of the population must follow the science law, as the colors do."""
+        import copy
+
+        model, rng = population_model
+        other_law = copy.copy(model)
+        other_law.band_extinction = np.array([3.0, 1.8, 1.0])
+        science, _ = _draw_population(rng, 2000, extinction=1.0)
+        a_grid = np.arange(-1.0, 4.0, 0.1)
+        for kwargs in ({}, {"adaptive_method": "iterative"}):
+            np.testing.assert_array_equal(
+                other_law.posterior(science, adaptive=True, **kwargs).mean(),
+                model.posterior(science, adaptive=True, **kwargs).mean(),
+            )
+        np.testing.assert_array_equal(
+            other_law.posterior_grid(science, a_grid, adaptive=True),
+            model.posterior_grid(science, a_grid, adaptive=True),
+        )
+
+
 class TestChunking:
     """Bounded memory: results are identical for any chunk size."""
 

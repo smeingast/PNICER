@@ -244,6 +244,7 @@ class IntrinsicColorModel:
         a_grid: np.ndarray,
         floor: float = 0.01,
         bands: np.ndarray | None = None,
+        band_extinction: np.ndarray | None = None,
     ) -> np.ndarray:
         """Component weights of the observable population under extinction.
 
@@ -268,6 +269,9 @@ class IntrinsicColorModel:
             remain biased at low extinction. None (the pnicer 2.0.0 behavior)
             uses every control source with survival over all of its own
             observed bands.
+        band_extinction : ndarray, optional
+            Extinction-law coefficients per band, by default those given
+            with the control field.
 
         Returns
         -------
@@ -281,6 +285,8 @@ class IntrinsicColorModel:
                 "completeness enabled)"
             )
         a_grid = np.asarray(a_grid, dtype=np.float64)
+        if band_extinction is None:
+            band_extinction = self.band_extinction
         resp = self.responsibilities
         used = np.isfinite(resp).all(axis=1)
         observed = np.asarray(self.control_observed, dtype=bool)
@@ -318,7 +324,7 @@ class IntrinsicColorModel:
             survival = self.completeness.survival(
                 self.control_magnitudes[idx],
                 observed[idx],
-                self.band_extinction,
+                band_extinction,
                 a_grid,
                 floor=floor,
             )  # (chunk, G)
@@ -405,13 +411,15 @@ class IntrinsicColorModel:
             groups.append((bands, np.flatnonzero(code == pattern)))
         return groups
 
-    def _pattern_weights(self, a_grid, floor, bands):
+    def _pattern_weights(self, a_grid, floor, bands, **kwargs):
         """`weights_at_extinction` for one pattern, falling back to the
         unconditioned weights when no control source covers the pattern."""
         if bands is None:
-            return self.weights_at_extinction(a_grid, floor=floor)
+            return self.weights_at_extinction(a_grid, floor=floor, **kwargs)
         try:
-            return self.weights_at_extinction(a_grid, floor=floor, bands=bands)
+            return self.weights_at_extinction(
+                a_grid, floor=floor, bands=bands, **kwargs
+            )
         except PatternCoverageError:
             warnings.warn(
                 f"No control source observed in bands {np.flatnonzero(bands)}; "
@@ -419,7 +427,7 @@ class IntrinsicColorModel:
                 RuntimeWarning,
                 stacklevel=3,
             )
-            return self.weights_at_extinction(a_grid, floor=floor)
+            return self.weights_at_extinction(a_grid, floor=floor, **kwargs)
 
     def posterior(
         self,
@@ -482,6 +490,8 @@ class IntrinsicColorModel:
                 # Raise the informative error before any grouping
                 self.weights_at_extinction(np.zeros(1), floor=floor)
             patterns = self._detection_patterns(science, pattern_conditioned)
+            # The population dims with the law that reddens the science field
+            selection = {"band_extinction": extinction_vector}
             if adaptive_method == "exact":
                 a_table = (
                     np.arange(-2.0, 8.0 + 1e-9, 0.02)
@@ -495,7 +505,9 @@ class IntrinsicColorModel:
                 log_evidence = np.full(shape[0], np.nan)
                 n_quad = 15
                 for bands, indices in patterns:
-                    weight_table = self._pattern_weights(a_table, floor, bands)
+                    weight_table = self._pattern_weights(
+                        a_table, floor, bands, **selection
+                    )
                     for sl in source_chunks(indices.size, shape[1] * n_quad):
                         idx = indices[sl]
                         part = exact_adaptive_posterior(
@@ -524,7 +536,7 @@ class IntrinsicColorModel:
             a_grid = np.asarray(a_grid, dtype=np.float64)
             log_w = np.full(terms.a_mean.shape, np.nan)
             for bands, indices in patterns:
-                weight_table = self._pattern_weights(a_grid, floor, bands)
+                weight_table = self._pattern_weights(a_grid, floor, bands, **selection)
                 for sl in source_chunks(indices.size, log_w.shape[1] * a_grid.size):
                     idx = indices[sl]
                     log_w[idx] = adaptive_log_weights(
@@ -568,8 +580,9 @@ class IntrinsicColorModel:
             if not self.supports_adaptive:
                 self.weights_at_extinction(np.zeros(1), floor=floor)
             log_pdf = np.full((science.n_sources, a_grid.size), np.nan)
+            selection = {"band_extinction": getattr(science, "extinction_vector", None)}
             for bands, idx in self._detection_patterns(science, pattern_conditioned):
-                w_at_a = self._pattern_weights(a_grid, floor, bands)
+                w_at_a = self._pattern_weights(a_grid, floor, bands, **selection)
                 log_pdf[idx] = terms.subset(idx).log_pdf_grid(
                     a_grid, np.log(w_at_a + 1e-300), grid_weights=True
                 )
