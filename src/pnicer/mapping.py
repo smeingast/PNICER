@@ -33,6 +33,8 @@ _KERNEL_METRICS = ("gaussian", "epanechnikov", "triangular", "uniform")
 _METRICS = (*_KERNEL_METRICS, "average", "median")
 _STD2FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 _MAD2STD = 1.4826
+_BLOCK_SIZE = 1 << 14  # pixels per neighbor search
+_MAX_PAIRS = 5_000_000  # pixel-source pairs held in memory (~250 bytes each)
 
 
 def _kernel_weights(distances: np.ndarray, metric: str, bandwidth: float):
@@ -175,6 +177,26 @@ def _outside(values, center, limit):
         return np.abs(values - center) > limit + 1e-10 * (1.0 + np.abs(center))
 
 
+def _pixel_blocks(tree, positions, radius, pixels):
+    """Split `pixels` into blocks of at most `_MAX_PAIRS` neighbors.
+
+    Pixels with more neighbors than that form their own block.
+    """
+    for start in range(0, pixels.size, _BLOCK_SIZE):
+        block = pixels[start : start + _BLOCK_SIZE]
+        counts = tree.query_ball_point(
+            positions[block], r=radius, workers=-1, return_length=True
+        )
+        first = 0
+        total = 0
+        for i, count in enumerate(counts.tolist()):
+            if total + count > _MAX_PAIRS and i > first:
+                yield block[first:i]
+                first, total = i, 0
+            total += count
+        yield block[first:]
+
+
 def build_map(
     catalog: ExtinctionCatalog,
     bandwidth: float | Quantity,
@@ -260,10 +282,14 @@ def build_map(
 
     # Pixel-source pairs within the mask radius (exact radius query),
     # processed in pixel blocks to bound the pair-array memory. Sources
-    # with non-finite coordinates are excluded from the search.
+    # with non-finite coordinates or without a usable estimate are excluded
+    # from the search.
     src_lon = catalog.coordinates.spherical.lon.degree
     src_lat = catalog.coordinates.spherical.lat.degree
-    src_ok = np.flatnonzero(np.isfinite(src_lon) & np.isfinite(src_lat))
+    has_estimate = np.isfinite(catalog.extinction)
+    if metric in _KERNEL_METRICS:
+        has_estimate &= _usable(catalog.extinction, catalog.variance)
+    src_ok = np.flatnonzero(np.isfinite(src_lon) & np.isfinite(src_lat) & has_estimate)
     tree = cKDTree(unit_vectors(src_lon[src_ok], src_lat[src_ok]))
     flat_lon, flat_lat = grid_lon.ravel(), grid_lat.ravel()
     grid_xyz = unit_vectors(flat_lon, flat_lat)
@@ -281,9 +307,7 @@ def build_map(
 
     # Pixels outside the projection (corners of all-sky maps) have no position
     on_sky = np.flatnonzero(np.isfinite(grid_xyz).all(axis=1))
-    block_size = 1 << 14
-    for start in range(0, on_sky.size, block_size):
-        block = on_sky[start : start + block_size]
+    for block in _pixel_blocks(tree, grid_xyz, chord, on_sky):
         n_block = block.size
         neighbors = tree.query_ball_point(grid_xyz[block], r=chord, workers=-1)
         lengths = np.fromiter(
@@ -325,12 +349,7 @@ def build_map(
         map_ext[block], map_var[block], map_num[block], map_rho[block] = results[:4]
         map_neff[block] = results[4]
         # Observed density: every source with an estimate, before clipping
-        has_estimate = np.isfinite(ext)
-        if metric in _KERNEL_METRICS:
-            has_estimate &= _usable(ext, var)
-        map_density[block] = per_area * _pixel_sums(
-            np.where(has_estimate, w_spatial, np.nan), pixel_idx, n_block
-        )
+        map_density[block] = per_area * _pixel_sums(w_spatial, pixel_idx, n_block)
 
     return ExtinctionMap(
         map_ext=map_ext.reshape(map_shape),

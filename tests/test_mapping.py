@@ -426,6 +426,53 @@ class TestDensityAndEffectiveNumber:
         assert ExtinctionMap.from_fits(str(old)).map_density is None
 
 
+class TestBlocks:
+    """Pixels are processed in blocks of a bounded number of pairs."""
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"nicest": True},
+            {"nicest": True, "clip": "robust"},
+            {"metric": "average"},
+            {"metric": "median"},
+        ],
+    )
+    def test_block_size_invariance(self, rng, monkeypatch, options):
+        from pnicer import mapping
+
+        catalog = _small_catalog(rng, n=3000)
+        reference = catalog.build_map(bandwidth=0.1, **options)
+        for max_pairs in (1, 1234):
+            monkeypatch.setattr(mapping, "_MAX_PAIRS", max_pairs)
+            emap = catalog.build_map(bandwidth=0.1, **options)
+            for name, value in vars(reference).items():
+                if isinstance(value, np.ndarray):
+                    np.testing.assert_array_equal(getattr(emap, name), value)
+
+    def test_pairs_bounded(self, rng, monkeypatch):
+        """Sources without an estimate are not searched, and no block holds
+        more pairs than allowed."""
+        from pnicer import mapping
+
+        sizes = []
+        original = mapping.distance_sky
+        monkeypatch.setattr(
+            mapping,
+            "distance_sky",
+            lambda *args: sizes.append(args[0].size) or original(*args),
+        )
+        monkeypatch.setattr(mapping, "_MAX_PAIRS", 20_000, raising=False)
+        catalog = _small_catalog(rng, n=10_000)
+        catalog.build_map(bandwidth=0.1)
+        assert len(sizes) > 1 and max(sizes) <= 20_000
+        n_pairs = sum(sizes)
+        sizes.clear()
+        catalog.extinction[::2] = np.nan
+        catalog.build_map(bandwidth=0.1)
+        assert sum(sizes) < 0.6 * n_pairs
+
+
 class TestCoordinates:
     def test_all_sky_map(self, rng):
         """Corners of the AIT projection have no sky position."""
