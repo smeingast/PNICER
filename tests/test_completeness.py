@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from scipy.special import erfc
 
 from pnicer.completeness import CompletenessModel, _fit_band
@@ -79,3 +80,49 @@ class TestSurvival:
         observed = np.array([[False, True]])
         s = model.survival(mags, observed, np.array([2.5, 1.0]), np.array([1.0]))
         assert s[0, 0] > 0.99
+
+
+class TestScienceCompleteness:
+    """Control and science fields of different depth."""
+
+    BANDS = ("J", "Ks")
+    WIDTH = np.array([0.3, 0.3])
+    K = np.array([2.5, 1.0])
+    CONTROL = CompletenessModel.from_parameters(BANDS, np.array([19.0, 18.0]), WIDTH)
+    SCIENCE = CompletenessModel.from_parameters(BANDS, np.array([17.5, 17.0]), WIDTH)
+
+    def test_ratio(self):
+        mags = np.array([[14.0, 13.5], [17.5, 16.8], [18.5, 17.9]])
+        observed = np.array([[True, True], [True, True], [False, True]])
+        a_grid = np.array([-1.0, 0.0, 0.4])
+        s = self.CONTROL.survival(mags, observed, self.K, a_grid, science=self.SCIENCE)
+        for g, a in enumerate((0.0, 0.0, 0.4)):  # constant for A <= 0
+            expected = np.ones(3)
+            for b in range(2):
+                ratio = self.SCIENCE.bands[b](mags[:, b] + a * self.K[b])
+                ratio = ratio / self.CONTROL.bands[b](mags[:, b])
+                expected *= np.where(observed[:, b], ratio, 1.0)
+            np.testing.assert_allclose(s[:, g], expected, rtol=1e-10)
+        # A deeper science field holds more faint objects than the control
+        deeper = self.SCIENCE.survival(
+            mags, observed, self.K, np.zeros(1), science=self.CONTROL
+        )
+        assert deeper[1, 0] > 1.5
+
+    def test_same_model_reproduces_default(self):
+        rng = np.random.default_rng(0)
+        mags = np.column_stack([rng.uniform(12, 18.5, 500), rng.uniform(12, 17.5, 500)])
+        observed = rng.random((500, 2)) < 0.8
+        a_grid = np.linspace(0, 3, 31)
+        default = self.CONTROL.survival(mags, observed, self.K, a_grid)
+        same = self.CONTROL.survival(
+            mags, observed, self.K, a_grid, science=self.CONTROL
+        )
+        np.testing.assert_allclose(same, default, rtol=1e-12)
+
+    def test_band_mismatch(self):
+        other = CompletenessModel.from_parameters(("H", "Ks"), self.K, self.WIDTH)
+        with pytest.raises(ValueError, match="do not match"):
+            self.CONTROL.survival(
+                np.zeros((1, 2)), np.ones((1, 2), bool), self.K, self.K, science=other
+            )

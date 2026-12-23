@@ -130,6 +130,7 @@ class CompletenessModel:
         band_extinction: np.ndarray,
         a_grid: np.ndarray,
         floor: float = 0.01,
+        science: CompletenessModel | None = None,
     ) -> np.ndarray:
         """Relative detection probability of each source under extinction.
 
@@ -141,6 +142,13 @@ class CompletenessModel:
         brightening (negative extinction) does not add objects, so the
         population weights stay at their zero-extinction values for A <= 0.
 
+        With a separate `science` model, the numerator uses its completeness
+        instead: s_i(A) = prod_b c_b^sci(m_ib + A k_b) / max(c_b(m_ib), floor)
+        transfers a control field of one depth to a science field of another.
+        The ratio is then not capped, since a deeper science field contains
+        more objects than the control field; the population still stays
+        constant for A <= 0.
+
         Parameters
         ----------
         magnitudes : ndarray, shape (N, n_bands)
@@ -151,11 +159,24 @@ class CompletenessModel:
             Extinction values (in units of A_ref) to evaluate.
         floor : float
             Lower bound on the denominator completeness.
+        science : CompletenessModel, optional
+            Completeness of the science field, if it differs from that of the
+            control field (this model). Same bands in the same order.
 
         Returns
         -------
         ndarray, shape (N, G)
         """
+        if science is None:
+            numerators = self.bands
+        elif science.band_names != self.band_names:
+            raise ValueError(
+                f"Science completeness bands {science.band_names} do not match "
+                f"{self.band_names}"
+            )
+        else:
+            numerators = science.bands
+            a_grid = np.maximum(a_grid, 0.0)
         n_sources = magnitudes.shape[0]
         log_s = np.zeros((n_sources, a_grid.size))
         for b, comp in enumerate(self.bands):
@@ -163,6 +184,7 @@ class CompletenessModel:
             mags = magnitudes[has, b]
             denom = np.maximum(comp(mags), floor)
             shifted = mags[:, None] + a_grid[None, :] * band_extinction[b]
-            numer = comp(shifted)
+            numer = numerators[b](shifted)
             log_s[has] += np.log(numer + 1e-300) - np.log(denom)[:, None]
-        return np.minimum(np.exp(log_s), 1.0)
+        survival = np.exp(log_s)
+        return np.minimum(survival, 1.0) if science is None else survival

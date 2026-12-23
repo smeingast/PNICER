@@ -245,6 +245,7 @@ class IntrinsicColorModel:
         floor: float = 0.01,
         bands: np.ndarray | None = None,
         band_extinction: np.ndarray | None = None,
+        science_completeness: CompletenessModel | None = None,
     ) -> np.ndarray:
         """Component weights of the observable population under extinction.
 
@@ -272,6 +273,9 @@ class IntrinsicColorModel:
         band_extinction : ndarray, optional
             Extinction-law coefficients per band, by default those given
             with the control field.
+        science_completeness : CompletenessModel, optional
+            Completeness of the science field; by default that of the
+            control field. See `CompletenessModel.survival`.
 
         Returns
         -------
@@ -327,6 +331,7 @@ class IntrinsicColorModel:
                 band_extinction,
                 a_grid,
                 floor=floor,
+                science=science_completeness,
             )  # (chunk, G)
             weighted += survival.T @ resp[idx]
         total = weighted.sum(axis=1)
@@ -440,6 +445,7 @@ class IntrinsicColorModel:
         floor: float = 0.01,
         min_dim: int = 1,
         pattern_conditioned: bool = True,
+        science_completeness: CompletenessModel | None = None,
     ) -> ExtinctionPosterior:
         """Compute extinction posteriors for a science field.
 
@@ -472,6 +478,11 @@ class IntrinsicColorModel:
             Condition the adaptive population weights on each source's
             detection pattern (see `weights_at_extinction`). False reproduces
             pnicer 2.0.0, where all sources share one weight table.
+        science_completeness : CompletenessModel, optional
+            Completeness of the science field for the adaptive correction. By
+            default the control-field completeness of the model is used for
+            both, which is only valid for equal depth. For a science field of
+            varying depth, evaluate regions of equal depth separately.
 
         Returns
         -------
@@ -479,6 +490,8 @@ class IntrinsicColorModel:
         """
         self._check_science(science)
         terms = component_terms(science, self.means, self.covariances, min_dim=min_dim)
+        if science_completeness is not None and not adaptive:
+            raise ValueError("science_completeness requires adaptive=True")
         base_log_w = np.log(self.weights)
         coordinates = science.coordinates
         extinction_vector = getattr(science, "extinction_vector", None)
@@ -491,7 +504,10 @@ class IntrinsicColorModel:
                 self.weights_at_extinction(np.zeros(1), floor=floor)
             patterns = self._detection_patterns(science, pattern_conditioned)
             # The population dims with the law that reddens the science field
-            selection = {"band_extinction": extinction_vector}
+            selection = {
+                "band_extinction": extinction_vector,
+                "science_completeness": science_completeness,
+            }
             if adaptive_method == "exact":
                 a_table = (
                     np.arange(-2.0, 8.0 + 1e-9, 0.02)
@@ -565,6 +581,7 @@ class IntrinsicColorModel:
         floor: float = 0.01,
         min_dim: int = 1,
         pattern_conditioned: bool = True,
+        science_completeness: CompletenessModel | None = None,
     ) -> np.ndarray:
         """Reference grid evaluation of the posteriors, shape (N, G).
 
@@ -580,7 +597,10 @@ class IntrinsicColorModel:
             if not self.supports_adaptive:
                 self.weights_at_extinction(np.zeros(1), floor=floor)
             log_pdf = np.full((science.n_sources, a_grid.size), np.nan)
-            selection = {"band_extinction": getattr(science, "extinction_vector", None)}
+            selection = {
+                "band_extinction": getattr(science, "extinction_vector", None),
+                "science_completeness": science_completeness,
+            }
             for bands, idx in self._detection_patterns(science, pattern_conditioned):
                 w_at_a = self._pattern_weights(a_grid, floor, bands, **selection)
                 log_pdf[idx] = terms.subset(idx).log_pdf_grid(

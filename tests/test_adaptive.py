@@ -20,11 +20,11 @@ M50 = np.array([17.5, 16.9, 16.3])
 WIDTH = np.array([0.35, 0.35, 0.35])
 
 
-def _completeness(mags, band):
-    return 0.5 * erfc((mags - M50[band]) / (np.sqrt(2) * WIDTH[band]))
+def _completeness(mags, band, m50=M50):
+    return 0.5 * erfc((mags - m50[band]) / (np.sqrt(2) * WIDTH[band]))
 
 
-def _draw_population(rng, n, extinction=0.0):
+def _draw_population(rng, n, extinction=0.0, m50=M50):
     """Two intrinsic populations, observed through the completeness."""
     n_star = int(0.65 * n)
     n_gal = n - n_star
@@ -44,13 +44,13 @@ def _draw_population(rng, n, extinction=0.0):
     mags = np.column_stack([j, h, ks]) + extinction * BAND_EXT[None, :]
 
     errs = np.clip(
-        0.02 + 0.04 * 10 ** (0.35 * (mags - (M50[None, :] - 1.0))), 0.02, 0.25
+        0.02 + 0.04 * 10 ** (0.35 * (mags - (m50[None, :] - 1.0))), 0.02, 0.25
     )
     noisy = mags + rng.standard_normal(mags.shape) * errs
 
     # Band detection through the completeness functions
     for b in range(3):
-        detected = rng.random(len(ks)) < _completeness(mags[:, b], b)
+        detected = rng.random(len(ks)) < _completeness(mags[:, b], b, m50)
         noisy[~detected, b] = np.nan
     usable = np.isfinite(noisy).sum(axis=1) >= 2
     noisy, errs, labels = noisy[usable], errs[usable], labels[usable]
@@ -253,6 +253,40 @@ class TestExactVsGrid:
         diff = np.abs(mean_exact[good] - mean_grid[good])
         assert np.median(diff) < 0.01
         assert np.percentile(diff, 95) < 0.05
+
+
+class TestDifferentDepths:
+    """A science field one magnitude shallower than the control field."""
+
+    SHALLOW = M50 - 1.0
+
+    @pytest.mark.parametrize("a_true", [0.0, 0.25, 1.0])
+    def test_science_completeness_reduces_bias(self, population_model, a_true):
+        model, rng = population_model
+        science, _ = _draw_population(rng, 150000, a_true, m50=self.SHALLOW)
+        shallow = CompletenessModel.from_parameters(BAND_NAMES, self.SHALLOW, WIDTH)
+        complete = science.observed_bands.all(axis=1)
+
+        def bias(**kwargs):
+            cat = model.posterior(science, adaptive=True, **kwargs).discretize()
+            return _weighted_bias(
+                type(cat)(cat.extinction[complete], cat.variance[complete]), a_true
+            )
+
+        separate, single = bias(science_completeness=shallow), bias()
+        assert abs(separate) < abs(single)
+        assert abs(separate) < 0.02
+
+    def test_equal_depth_reproduces_default(self, population_model):
+        model, rng = population_model
+        science, _ = _draw_population(rng, 5000, extinction=1.0)
+        default = model.posterior(science, adaptive=True)
+        same = model.posterior(
+            science, adaptive=True, science_completeness=model.completeness
+        )
+        np.testing.assert_allclose(same.mean(), default.mean(), atol=2e-3)
+        with pytest.raises(ValueError, match="requires adaptive"):
+            model.posterior(science, science_completeness=model.completeness)
 
 
 class TestExtinctionLaw:
