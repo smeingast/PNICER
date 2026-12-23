@@ -34,28 +34,21 @@ _STD2FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
 def _kernel_weights(distances: np.ndarray, metric: str, bandwidth: float):
-    """Spatial kernel weights, normalized like the legacy implementation."""
+    """Spatial kernel weights, normalized like the legacy implementation.
+
+    The normalization is the 1-d integral of the kernel profile (over the
+    legacy integration range of 200 deg for the flat metrics).
+    """
+    u = distances / bandwidth
     if metric in ("uniform", "average", "median"):
-
-        def wfunc(d):
-            return np.ones_like(d)
-    elif metric == "gaussian":
-
-        def wfunc(d):
-            return np.exp(-0.5 * (d / bandwidth) ** 2)
-    elif metric == "epanechnikov":
-
-        def wfunc(d):
-            return np.maximum(1.0 - (d / bandwidth) ** 2, 0.0)
-    elif metric == "triangular":
-
-        def wfunc(d):
-            return np.maximum(1.0 - np.abs(d / bandwidth), 0.0)
-    else:
-        raise ValueError(f"Metric '{metric}' not implemented")
-    grid = np.arange(-100, 100, 0.01)
-    norm = np.trapezoid(y=wfunc(grid), x=grid)
-    return wfunc(distances) / norm
+        return np.ones_like(u) / 199.99
+    if metric == "gaussian":
+        return np.exp(-0.5 * u**2) / (np.sqrt(2.0 * np.pi) * bandwidth)
+    if metric == "epanechnikov":
+        return np.maximum(1.0 - u**2, 0.0) / (4.0 / 3.0 * bandwidth)
+    if metric == "triangular":
+        return np.maximum(1.0 - np.abs(u), 0.0) / bandwidth
+    raise ValueError(f"Metric '{metric}' not implemented")
 
 
 def _pixel_sums(values: np.ndarray, pixel_idx: np.ndarray, n_pixels: int):

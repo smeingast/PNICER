@@ -222,6 +222,26 @@ class TestDensityPlane:
         np.testing.assert_array_equal(a.map_num, b.map_num)
 
 
+class TestKernelNormalization:
+    @pytest.mark.parametrize("metric", ["gaussian", "epanechnikov", "triangular"])
+    @pytest.mark.parametrize("bandwidth", [15 / 3600, 0.5])
+    def test_unit_integral(self, metric, bandwidth):
+        """The profile integrates to one, also for arcsecond bandwidths."""
+        from scipy.integrate import trapezoid
+
+        from pnicer.mapping import _kernel_weights
+
+        x = np.linspace(-10 * bandwidth, 10 * bandwidth, 20001)
+        weights = _kernel_weights(np.abs(x), metric, bandwidth)
+        assert np.isclose(trapezoid(weights, x), 1.0, rtol=1e-5)
+
+    def test_numpy_1_26(self, rng, monkeypatch):
+        """np.trapezoid does not exist in the oldest supported NumPy."""
+        monkeypatch.delattr(np, "trapezoid", raising=False)
+        emap = _small_catalog(rng).build_map(bandwidth=6 / 60)
+        assert np.isfinite(emap.map_ext).any()
+
+
 class TestCoordinates:
     def test_distances_ignored(self, rng):
         """Coordinates with distances must give the same map as without."""
