@@ -7,11 +7,14 @@ from astropy import wcs
 from astropy.coordinates import ICRS, Galactic, SkyCoord
 from astropy.io import fits
 
+from pnicer.photometry import _fill_masked
+
 __all__ = [
     "centroid_sphere",
     "data2grid",
     "distance_sky",
     "header2grid",
+    "lonlat_degrees",
     "skycoord2header",
     "unit_vectors",
 ]
@@ -40,9 +43,15 @@ def unit_vectors(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     )
 
 
+def lonlat_degrees(skycoord: SkyCoord) -> tuple[np.ndarray, np.ndarray]:
+    """Longitudes and latitudes in degrees; NaN for masked positions."""
+    spherical = skycoord.spherical
+    return _fill_masked(spherical.lon.degree), _fill_masked(spherical.lat.degree)
+
+
 def centroid_sphere(skycoord: SkyCoord) -> SkyCoord:
     """Centroid of coordinates on the unit sphere (distances are ignored)."""
-    lon, lat = skycoord.spherical.lon.degree, skycoord.spherical.lat.degree
+    lon, lat = lonlat_degrees(skycoord)
     good = np.isfinite(lon) & np.isfinite(lat)
     mean = unit_vectors(lon[good], lat[good]).mean(axis=0)
     mean /= np.sqrt(np.sum(mean**2))
@@ -82,8 +91,9 @@ def skycoord2header(
         Additional header cards (e.g. ``pv2_1=-30``).
     """
     centroid = centroid_sphere(skycoord)
-    separation = skycoord.separation(centroid)
-    allsky = bool(np.nanmax(separation.degree) > 100)
+    lon, lat = lonlat_degrees(skycoord)
+    separation = _fill_masked(skycoord.separation(centroid).degree)
+    allsky = bool(np.nanmax(separation) > 100)
 
     if allsky and proj_code not in ("AIT", "MOL", "CAR"):
         proj_code = "AIT"
@@ -116,7 +126,6 @@ def skycoord2header(
 
     # Determine the extent of the data in this projection (finite
     # coordinates only — NaN positions are common in real catalogs)
-    lon, lat = skycoord.spherical.lon.degree, skycoord.spherical.lat.degree
     finite = np.isfinite(lon) & np.isfinite(lat)
     if not np.any(finite):
         raise ValueError("No finite coordinates to build a WCS grid from")

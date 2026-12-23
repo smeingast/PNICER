@@ -558,6 +558,32 @@ class TestCoordinates:
         iy, ix = self._source_pixels(emap, coords[:4])
         assert np.all(emap.map_num[iy, ix] > 0)
 
+    def test_masked_coordinates(self, rng):
+        """Masked positions are missing, on both kinds of pixel grids."""
+        from astropy import units as u
+        from astropy.utils.masked import Masked
+
+        catalog = _small_catalog(rng)
+        lon, lat = catalog.coordinates.l.deg, catalog.coordinates.b.deg
+        mask = np.arange(400) % 4 == 0
+        lon_hidden = np.where(mask, 0.0, lon)
+        maps = []
+        for coords in (
+            SkyCoord(
+                Masked(lon_hidden * u.deg, mask=mask),
+                Masked(lat * u.deg, mask=mask),
+                frame="galactic",
+            ),
+            SkyCoord(np.where(mask, np.nan, lon), lat, frame="galactic", unit="deg"),
+        ):
+            masked = ExtinctionCatalog(catalog.extinction, catalog.variance, coords)
+            maps.append(masked.build_map(bandwidth=6 / 60))
+            maps.append(masked.build_map(bandwidth=0.1, header=maps[0].map_header))
+        assert maps[0].shape == maps[2].shape and maps[0].map_num.sum() > 0
+        for a, b in ((0, 2), (1, 3)):
+            np.testing.assert_array_equal(maps[a].map_ext, maps[b].map_ext)
+            np.testing.assert_array_equal(maps[a].map_num, maps[b].map_num)
+
     def test_distances_ignored(self, rng):
         """Coordinates with distances must give the same map as without."""
         from astropy import units as u

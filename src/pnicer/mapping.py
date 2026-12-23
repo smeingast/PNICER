@@ -19,7 +19,13 @@ import numpy as np
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
-from pnicer.wcsgrid import data2grid, distance_sky, header2grid, unit_vectors
+from pnicer.wcsgrid import (
+    data2grid,
+    distance_sky,
+    header2grid,
+    lonlat_degrees,
+    unit_vectors,
+)
 
 if TYPE_CHECKING:
     from astropy.units import Quantity
@@ -252,8 +258,7 @@ def build_map(
     # processed in pixel blocks to bound the pair-array memory. Sources
     # with non-finite coordinates or without a usable estimate are excluded
     # from the search.
-    src_lon = catalog.coordinates.spherical.lon.degree
-    src_lat = catalog.coordinates.spherical.lat.degree
+    src_lon, src_lat = lonlat_degrees(catalog.coordinates)
     has_estimate = np.isfinite(catalog.extinction)
     if metric in _KERNEL_METRICS:
         has_estimate &= _usable(catalog.extinction, catalog.variance)
