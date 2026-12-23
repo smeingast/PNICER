@@ -285,7 +285,7 @@ class TestKernelSupport:
         """One source at 2 bandwidths: v2.1 counted it with zero weight."""
         from pnicer.mapping import _aggregate_kernel
 
-        ext, _, num, rho = _aggregate_kernel(
+        ext, _, num, rho, _ = _aggregate_kernel(
             np.array([0.5]),
             np.array([0.01]),
             np.array([0.0]),
@@ -297,6 +297,57 @@ class TestKernelSupport:
         )
         assert num[0] == 0
         assert np.isnan(ext[0]) and np.isnan(rho[0])
+
+
+class TestDensityAndEffectiveNumber:
+    @pytest.mark.parametrize("nicest", [False, True])
+    @pytest.mark.parametrize(
+        "metric",
+        ["gaussian", "epanechnikov", "triangular", "uniform", "average", "median"],
+    )
+    def test_surface_density(self, rng, metric, nicest):
+        """map_density is the number of sources per square degree."""
+        if nicest and metric in ("average", "median"):
+            pytest.skip("NICEST needs a kernel metric")
+        catalog = _small_catalog(rng, n=40000)
+        area = 0.6 * 0.6 * np.cos(np.radians(19.0))
+        emap = catalog.build_map(bandwidth=0.05, metric=metric, nicest=nicest)
+        ny, nx = emap.shape
+        inner = emap.map_density[ny // 3 : 2 * ny // 3, nx // 3 : 2 * nx // 3]
+        assert np.isclose(inner.mean(), 40000 / area, rtol=0.03)
+
+    @pytest.mark.parametrize("nicest", [False, True])
+    def test_effective_number(self, rng, nicest):
+        """Equal weights give the source count, dominant sources reduce it."""
+        from pnicer.mapping import _aggregate_kernel
+
+        def neff(ext, var):
+            pix = np.zeros(ext.size, dtype=np.int64)
+            return _aggregate_kernel(
+                ext, var, np.ones(4), pix, 2, nicest=nicest, alpha=1 / 3, k_lambda=1
+            )[4]
+
+        equal, one_precise = np.full(4, 0.04), np.array([1e-6, 0.04, 0.04, 0.04])
+        np.testing.assert_allclose(neff(np.full(4, 0.5), equal), [4, 0])
+        assert np.isclose(neff(np.full(4, 0.5), one_precise)[0], 1, rtol=1e-3)
+        if nicest:
+            weight = 10 ** (np.array([0, 0, 0, 0.5]) / 3)
+            expected = weight.sum() ** 2 / np.sum(weight**2)
+            ext = np.array([0.0, 0.0, 0.0, 0.5])
+            assert np.isclose(neff(ext, equal)[0], expected)
+
+    def test_reads_files_without_planes(self, rng, tmp_path):
+        from astropy.io import fits
+
+        emap = _small_catalog(rng).build_map(bandwidth=6 / 60)
+        path, old = tmp_path / "new.fits", tmp_path / "old.fits"
+        emap.save(str(path))
+        loaded = ExtinctionMap.from_fits(str(path))
+        np.testing.assert_array_equal(loaded.map_density, emap.map_density)
+        np.testing.assert_array_equal(loaded.map_neff, emap.map_neff)
+        with fits.open(path) as hdul:
+            fits.HDUList([h.copy() for h in hdul[:5]]).writeto(old)
+        assert ExtinctionMap.from_fits(str(old)).map_density is None
 
 
 class TestCoordinates:
@@ -352,7 +403,7 @@ class TestAverageVariance:
         ext = np.array([0.5, nan, 0.4, 0.6, 0.4, 0.6, 0.5])
         var = np.array([0.1, 0.2, 0.1, nan, 0.1, 0.0, nan])
         pix = np.array([0, 0, 1, 1, 2, 2, 3])
-        map_ext, map_var, num, _ = _aggregate_average(ext, var, pix, 5)
+        map_ext, map_var, num, *_ = _aggregate_average(ext, var, pix, 5)
         np.testing.assert_allclose(map_ext, [0.5, 0.5, 0.5, 0.5, nan])
         np.testing.assert_allclose(map_var, [0.1, 0.05, 0.05, nan, nan])
         np.testing.assert_array_equal(num, [1, 2, 2, 1, 0])
@@ -371,7 +422,7 @@ class TestMedianVariance:
     def test_single_source_has_no_scatter(self):
         from pnicer.mapping import _aggregate_median
 
-        map_ext, map_var, num, _ = _aggregate_median(
+        map_ext, map_var, num, *_ = _aggregate_median(
             np.array([0.5]), None, np.array([0]), 1
         )
         assert map_ext[0] == 0.5 and num[0] == 1

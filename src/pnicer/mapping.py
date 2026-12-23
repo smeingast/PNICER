@@ -65,6 +65,22 @@ def _search_radius(metric: str, bandwidth: float) -> float:
     return 3 * bandwidth
 
 
+def _kernel_area(metric: str, bandwidth: float) -> float:
+    """Integral of the unnormalized kernel over its support, in deg^2.
+
+    Flat-sky closed forms; the Gaussian includes the truncation.
+    """
+    r_mask = _search_radius(metric, bandwidth)
+    if metric == "gaussian":
+        u2 = (r_mask / bandwidth) ** 2
+        return 2.0 * np.pi * bandwidth**2 * (1.0 - np.exp(-0.5 * u2))
+    if metric == "epanechnikov":
+        return 0.5 * np.pi * bandwidth**2
+    if metric == "triangular":
+        return np.pi * bandwidth**2 / 3.0
+    return np.pi * r_mask**2
+
+
 def _pixel_sums(values: np.ndarray, pixel_idx: np.ndarray, n_pixels: int):
     """Sum `values` per pixel, treating NaN as absent."""
     good = np.isfinite(values)
@@ -172,6 +188,11 @@ def build_map(
     map_var = np.full(n_pixels, np.nan)
     map_num = np.zeros(n_pixels, dtype=np.int64)
     map_rho = np.full(n_pixels, np.nan)
+    map_density = np.zeros(n_pixels)
+    map_neff = np.zeros(n_pixels)
+    # Factor from summed weights to sources per square degree
+    peak = _kernel_weights(np.zeros(1), metric=metric, bandwidth=bandwidth)[0]
+    per_area = 1.0 / (peak * _kernel_area(metric, bandwidth))
 
     block_size = 1 << 14
     for start in range(0, n_pixels, block_size):
@@ -213,7 +234,15 @@ def build_map(
                 alpha=alpha,
                 k_lambda=nicest_k,
             )
-        map_ext[block], map_var[block], map_num[block], map_rho[block] = results
+        map_ext[block], map_var[block], map_num[block], map_rho[block] = results[:4]
+        map_neff[block] = results[4]
+        # Observed density: every source with an estimate, before clipping
+        has_estimate = np.isfinite(ext)
+        if metric in _KERNEL_METRICS:
+            has_estimate &= _usable(ext, var)
+        map_density[block] = per_area * _pixel_sums(
+            np.where(has_estimate, w_spatial, np.nan), pixel_idx, n_block
+        )
 
     return ExtinctionMap(
         map_ext=map_ext.reshape(map_shape),
@@ -222,7 +251,15 @@ def build_map(
         map_rho=map_rho.reshape(map_shape),
         map_header=map_header,
         prime_header=prime_header,
+        map_density=map_density.reshape(map_shape),
+        map_neff=map_neff.reshape(map_shape),
     )
+
+
+def _usable(ext, var):
+    """Sources with an estimate that inverse-variance weighting can use."""
+    with np.errstate(invalid="ignore"):
+        return np.isfinite(ext) & np.isfinite(var) & (var > 0)
 
 
 def _aggregate_average(ext, var, pixel_idx, n_pixels):
@@ -251,7 +288,7 @@ def _aggregate_average(ext, var, pixel_idx, n_pixels):
         map_var = _pixel_sums(var, pixel_idx, n_pixels) / num_var / num
     map_ext[num == 0] = np.nan
     map_rho = np.full(n_pixels, np.nan)
-    return map_ext, map_var, num, map_rho
+    return map_ext, map_var, num, map_rho, num
 
 
 def _aggregate_median(ext, var, pixel_idx, n_pixels):
@@ -280,7 +317,7 @@ def _aggregate_median(ext, var, pixel_idx, n_pixels):
                 std = _MAD2STD * np.median(np.abs(chunk - med))
                 map_var[p] = 0.5 * np.pi * std**2 / chunk.size
     map_rho = np.full(n_pixels, np.nan)
-    return map_ext, map_var, num, map_rho
+    return map_ext, map_var, num, map_rho, num
 
 
 def _aggregate_kernel(
@@ -292,8 +329,7 @@ def _aggregate_kernel(
     # weight sum nor count toward rho (with or without NICEST). Sources
     # outside the kernel support (zero weight) neither count nor enter the
     # scatter used for clipping
-    with np.errstate(invalid="ignore"):
-        usable = np.isfinite(ext) & np.isfinite(var) & (var > 0) & (w_spatial > 0)
+    usable = _usable(ext, var) & (w_spatial > 0)
     ext = np.where(usable, ext, np.nan)
     var = np.where(usable, var, np.nan)
     w_spatial = np.where(usable, w_spatial, np.nan)
@@ -346,9 +382,13 @@ def _aggregate_kernel(
         map_ext = _pixel_sums(w_total * ext, pixel_idx, n_pixels) / sum_w - map_cor
     map_rho = _pixel_sums(w_spatial, pixel_idx, n_pixels)
 
+    with np.errstate(divide="ignore", invalid="ignore"):
+        neff = sum_w**2 / _pixel_sums(w_total**2, pixel_idx, n_pixels)
+
     map_ext[num == 0] = np.nan
     map_rho[num == 0] = np.nan
-    return map_ext, map_var, num, map_rho
+    neff[num == 0] = 0.0
+    return map_ext, map_var, num, map_rho, neff
 
 
 class ExtinctionMap:
@@ -359,13 +399,23 @@ class ExtinctionMap:
     map_ext, map_var : ndarray
         2-d extinction and variance maps.
     map_num : ndarray
-        Number of sources per pixel.
+        Number of sources with positive weight per pixel.
     map_rho : ndarray
-        Source density (sum of spatial weights) per pixel.
+        Sum of the spatial weights per pixel (legacy density). Normalized by
+        the 1-d kernel integral and, for NICEST, multiplied by the extinction
+        weight; use `map_density` for the source density on the sky.
     map_header : fits.Header
         WCS header of the pixel grid.
     prime_header : fits.Header, optional
         Metadata header (bandwidth, metric, sampling, NICEST flag).
+    map_density : ndarray, optional
+        Observed surface density in sources per square degree: all sources
+        with an extinction estimate, smoothed with the kernel normalized over
+        its area, before clipping and without the NICEST weight. Not
+        corrected for survey edges.
+    map_neff : ndarray, optional
+        Effective number of sources, (sum W)^2 / sum W^2 for the final
+        weights W (kernel, inverse variance, NICEST).
     """
 
     def __init__(
@@ -376,6 +426,8 @@ class ExtinctionMap:
         map_rho: np.ndarray,
         map_header: fits.Header,
         prime_header: fits.Header | None = None,
+        map_density: np.ndarray | None = None,
+        map_neff: np.ndarray | None = None,
     ) -> None:
         if map_ext.ndim != 2 or map_var.ndim != 2:
             raise ValueError("Extinction and variance maps must be 2D")
@@ -383,6 +435,8 @@ class ExtinctionMap:
         self.map_var = map_var
         self.map_num = map_num
         self.map_rho = map_rho
+        self.map_density = map_density
+        self.map_neff = map_neff
         self.map_header = map_header
         self.prime_header = fits.Header() if prime_header is None else prime_header
 
@@ -396,7 +450,11 @@ class ExtinctionMap:
         return np.sqrt(self.map_var)
 
     def save(self, path: str, overwrite: bool = True) -> None:
-        """Write the map to FITS (primary + ext/var/num/rho image HDUs)."""
+        """Write the map to FITS.
+
+        Primary HDU, then the ext/var/num/rho images, then DENSITY and NEFF
+        (named extensions) if available.
+        """
         hdulist = fits.HDUList(
             [
                 fits.PrimaryHDU(header=self.prime_header),
@@ -408,12 +466,22 @@ class ExtinctionMap:
                 fits.ImageHDU(data=self.map_rho, header=self.map_header),
             ]
         )
+        for name, data in (("DENSITY", self.map_density), ("NEFF", self.map_neff)):
+            if data is not None:
+                hdulist.append(
+                    fits.ImageHDU(data=data, header=self.map_header, name=name)
+                )
         hdulist.writeto(path, overwrite=overwrite)
 
     @classmethod
     def from_fits(cls, path: str) -> ExtinctionMap:
         """Read a map written by `save`."""
         with fits.open(path) as hdulist:
+            # Absent in files written before these planes existed
+            density, neff = (
+                hdulist[name].data.astype(np.float64) if name in hdulist else None
+                for name in ("DENSITY", "NEFF")
+            )
             return cls(
                 map_ext=hdulist[1].data.astype(np.float64),
                 map_var=hdulist[2].data.astype(np.float64),
@@ -421,6 +489,8 @@ class ExtinctionMap:
                 map_rho=hdulist[4].data.astype(np.float64),
                 map_header=hdulist[1].header,
                 prime_header=hdulist[0].header,
+                map_density=density,
+                map_neff=neff,
             )
 
     def plot(self, path: str | None = None, figsize: float = 10.0):
