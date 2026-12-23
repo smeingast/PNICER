@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from astropy.coordinates import SkyCoord
-from astropy.units import Quantity
+from astropy.units import Quantity, Unit, UnrecognizedUnit
 
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
@@ -104,6 +104,43 @@ def _fill_masked_angles(values):
     filled = _fill_masked(values)
     unit = getattr(values, "unit", None)
     return filled if filled is values or unit is None else Quantity(filled, unit)
+
+
+def _fits_columns(path: str, extension, names) -> dict:
+    """Columns `names` of a FITS table, with their null values and units.
+
+    `astropy.table.Table.read` does the same for simple tables. It misses the
+    null values of scaled integers, fails for those of ASCII tables, and reads
+    all columns. Units unknown to astropy are dropped.
+    """
+    from astropy.io import fits
+    from astropy.table import MaskedColumn
+
+    columns = {}
+    with fits.open(path) as hdul:
+        data = hdul[extension].data
+        records = data.view(np.ndarray)
+        for name in names:
+            definition = data.columns[name]  # ignores the case if necessary
+            values = np.asarray(data[name])
+            stored = records[definition.name]
+            null = definition.null
+            mask = np.zeros(values.shape, dtype=bool)
+            if values.dtype.kind == "U":
+                mask = np.strings.strip(values) == ""
+            elif null is not None and stored.dtype.kind == "S":  # ASCII table
+                mask = np.strings.strip(stored) == str(null).strip().encode()
+            elif null is not None:
+                # Defined for the stored integers, but astropy writes the scaled
+                # value for unsigned ones
+                mask = (stored == null) | (values == null)
+            unit = None
+            if definition.unit:
+                unit = Unit(definition.unit, format="fits", parse_strict="silent")
+                if isinstance(unit, UnrecognizedUnit):
+                    unit = None
+            columns[name] = MaskedColumn(values, mask=mask, unit=unit)
+    return columns
 
 
 def _as_2d_float(
@@ -589,19 +626,25 @@ class Photometry(_ColorSpaceBase):
         frame: str = "icrs",
         unit: str = "deg",
     ) -> Photometry:
-        """Build a `Photometry` instance from a FITS table; see `from_table`."""
-        from astropy.io import fits
+        """Build a `Photometry` instance from a FITS table; see `from_table`.
 
-        with fits.open(path) as hdul:
-            return cls.from_table(
-                hdul[extension].data,
-                bands=bands,
-                extinction=extinction,
-                lon=lon,
-                lat=lat,
-                frame=frame,
-                unit=unit,
-            )
+        The null values of integer columns (TNULL) are missing measurements,
+        and coordinates are converted from the unit in the file (TUNIT). The
+        argument `unit` applies to columns without a unit, or with one that
+        astropy does not recognize.
+        """
+        names = [column for pair in bands.values() for column in pair]
+        if lon is not None and lat is not None:
+            names += [lon, lat]
+        return cls.from_table(
+            _fits_columns(path, extension, names),
+            bands=bands,
+            extinction=extinction,
+            lon=lon,
+            lat=lat,
+            frame=frame,
+            unit=unit,
+        )
 
     def __repr__(self) -> str:
         return (

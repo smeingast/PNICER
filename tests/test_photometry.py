@@ -268,6 +268,127 @@ class TestMaskedInput:
         np.testing.assert_allclose(phot.coordinates.dec.deg, [-5.5, np.nan, -6.0])
 
 
+class TestFitsInput:
+    """Null values and units of the columns must survive the file."""
+
+    BANDS: ClassVar = {"J": ("jm", "e"), "Ks": ("km", "e")}
+    LAW: ClassVar = {"J": 2.0, "Ks": 1.0}
+
+    def _read(self, path, columns, **kwargs):
+        from astropy.io import fits
+
+        columns = [
+            fits.Column("JM", "J", unit="mag", null=999999, array=[13, 999999, 14]),
+            fits.Column("km", "E", unit="mag", array=[12.0, 12.0, np.nan]),
+            fits.Column("e", "E", array=[0.1, 0.1, 0.1]),
+            *columns,
+        ]
+        fits.BinTableHDU.from_columns(columns).writeto(path)
+        options = {"bands": self.BANDS, "extinction": self.LAW, "lon": "x", "lat": "y"}
+        return Photometry.from_fits(path, **{**options, **kwargs})
+
+    @pytest.mark.parametrize(
+        "tunit, unit, factor",
+        [
+            ("rad", "deg", 180 / np.pi),
+            ("deg", "rad", 1.0),
+            (None, "rad", 180 / np.pi),
+            ("degrees", "deg", 1.0),  # unknown to astropy
+        ],
+    )
+    def test_nulls_and_units(self, tmp_path, tunit, unit, factor):
+        """A null magnitude gave an extinction of 999987 mag, and radians
+        were read as degrees."""
+        from astropy.io import fits
+
+        columns = [
+            fits.Column("x", "D", unit=tunit, array=[1.0, 2.0, np.nan]),
+            fits.Column("y", "D", unit=tunit, array=[0.0, 0.5, np.nan]),
+        ]
+        phot = self._read(tmp_path / "table.fits", columns, unit=unit)
+        ext = phot.nicer(color0=np.array([0.0])).extinction
+        np.testing.assert_allclose(ext, [1.0, np.nan, np.nan])
+        coords = phot.coordinates
+        np.testing.assert_allclose(coords.ra.deg, np.array([1.0, 2.0, np.nan]) * factor)
+        np.testing.assert_allclose(
+            coords.dec.deg, np.array([0.0, 0.5, np.nan]) * factor
+        )
+
+    def test_nulls_of_scaled_integers(self, tmp_path):
+        """The null value is defined before scaling (here from mmag)."""
+        from astropy.io import fits
+
+        path = tmp_path / "table.fits"
+        stored = np.array([13000, -9999, 14000])
+        hdu = fits.BinTableHDU.from_columns(
+            [
+                fits.Column("jm", "J", null=-9999, array=stored),
+                fits.Column("km", "E", array=[12.0, 12.0, 12.0]),
+                fits.Column("e", "E", array=[0.1, 0.1, 0.1]),
+            ]
+        )
+        hdu.header["TSCAL1"], hdu.header["TZERO1"] = 0.001, 0.0
+        hdu.writeto(path)
+        phot = Photometry.from_fits(path, self.BANDS, self.LAW)
+        np.testing.assert_allclose(phot.magnitudes[:, 0], [13.0, np.nan, 14.0])
+
+    def test_nulls_of_ascii_tables(self, tmp_path):
+        from astropy.io import fits
+
+        path = tmp_path / "table.fits"
+        hdu = fits.TableHDU.from_columns(
+            [
+                fits.Column("jm", "I6", null="---", array=np.array([13, 77, 14])),
+                fits.Column("km", "F6.2", array=np.array([12.0, 12.0, 12.0])),
+                fits.Column("e", "F6.2", array=np.array([0.1, 0.1, 0.1])),
+            ]
+        )
+        hdu.writeto(path)
+        path.write_bytes(path.read_bytes().replace(b"    77", b"   ---"))
+        phot = Photometry.from_fits(path, self.BANDS, self.LAW)
+        np.testing.assert_allclose(phot.magnitudes[:, 0], [13.0, np.nan, 14.0])
+
+    @pytest.mark.parametrize("dtype", ["u1", "i2", "u2", "i4", "u4", "i8"])
+    def test_nulls_written_by_astropy(self, tmp_path, dtype):
+        from astropy.table import MaskedColumn, Table
+
+        path = tmp_path / "table.fits"
+        table = Table({"km": np.full(3, 12.0), "e": np.full(3, 0.1)})
+        table["jm"] = MaskedColumn(np.array([13, 77, 14], dtype), mask=[0, 1, 0])
+        table.write(path)
+        phot = Photometry.from_fits(path, self.BANDS, self.LAW)
+        np.testing.assert_allclose(phot.magnitudes[:, 0], [13.0, np.nan, 14.0])
+
+    def test_strings_with_nulls(self, tmp_path):
+        from astropy.io import fits
+
+        columns = [
+            fits.Column("x", "9A", array=["10h30m", "", "11h"]),
+            fits.Column("y", "9A", unit='"d:m:s"', array=["-5:30", "", "6"]),
+        ]
+        coords = self._read(tmp_path / "table.fits", columns).coordinates
+        np.testing.assert_allclose(coords.ra.deg, [157.5, np.nan, 165.0])
+        np.testing.assert_allclose(coords.dec.deg, [-5.5, np.nan, 6.0])
+
+    def test_serialized_coordinates(self, tmp_path):
+        """The columns astropy writes for a SkyCoord keep their names."""
+        from astropy.coordinates import SkyCoord
+        from astropy.table import QTable
+
+        path = tmp_path / "table.fits"
+        table = QTable({name: np.ones(2) for name in ("jm", "km", "e")})
+        table["pos"] = SkyCoord([1.0, 2.0], [0.1, 0.2], unit="rad")
+        table.write(path)
+        phot = Photometry.from_fits(
+            path, self.BANDS, self.LAW, lon="pos.ra", lat="pos.dec"
+        )
+        np.testing.assert_allclose(phot.coordinates.ra.rad, [1.0, 2.0])
+
+    def test_missing_column(self, tmp_path):
+        with pytest.raises(KeyError, match="nope"):
+            self._read(tmp_path / "table.fits", [], lon="nope")
+
+
 @pytest.mark.parametrize("cls", [Photometry, Colors])
 def test_number_of_features(cls):
     """The patterns are bit masks, which collided beyond 64 features."""
