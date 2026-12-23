@@ -176,6 +176,7 @@ class _ColorSpaceBase:
         color0: np.ndarray | None = None,
         color0_cov: np.ndarray | None = None,
         min_dim: int = 1,
+        control_method: str = "sample",
     ) -> ExtinctionCatalog:
         """NICER extinction estimates (Lombardi & Alves 2001).
 
@@ -190,6 +191,12 @@ class _ColorSpaceBase:
             diagonal. Zero if omitted.
         min_dim : int
             Minimum number of observed colors required per source.
+        control_method : str
+            How the control field defines the intrinsic colors. "sample":
+            mean and covariance of the observed colors; the covariance then
+            contains the measurement errors of the control field, and
+            magnitudes with invalid errors are included. "deconvolved":
+            single Gaussian with the errors of each source removed.
 
         Returns
         -------
@@ -203,6 +210,7 @@ class _ColorSpaceBase:
             color0=color0,
             color0_cov=color0_cov,
             min_dim=min_dim,
+            control_method=control_method,
         )
 
     def fit_intrinsic_colors(

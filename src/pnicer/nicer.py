@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
     from pnicer.photometry import _ColorSpaceBase
 
-__all__ = ["control_field_statistics", "nicer"]
+__all__ = ["control_field_statistics", "deconvolved_control_statistics", "nicer"]
 
 
 def control_field_statistics(
@@ -66,6 +66,54 @@ def control_field_statistics(
     return color0, cov
 
 
+def deconvolved_control_statistics(
+    control: _ColorSpaceBase,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and intrinsic covariance of the control-field colors.
+
+    Maximum-likelihood single Gaussian, deconvolved from the measurement
+    errors of each source (extreme deconvolution with one component). Unlike
+    `control_field_statistics`, this uses only measurements with a valid
+    error, removes the noise from the covariance, combines incomplete sources
+    consistently, and always gives a positive definite matrix. The mean
+    weights sources by their total variance, so it differs from the sample
+    mean when color depends on the photometric error.
+
+    Returns
+    -------
+    color0 : ndarray, shape (D,)
+    cov : ndarray, shape (D, D)
+        NaN for colors the control field does not measure.
+    """
+    from pnicer.xd import fit_xd
+
+    groups = control.pattern_groups(min_dim=1)
+    result = fit_xd(
+        groups,
+        n_dim=control.n_colors,
+        n_sources=control.n_sources,
+        n_components=1,
+        random_state=0,
+        tol=1e-10,
+        max_iter=5000,
+    )
+    if not result.converged:
+        warnings.warn(
+            "Extreme deconvolution of the control field did not converge",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+    color0, cov = result.means[0], result.covariances[0]
+    # Colors that no combination of the observed bands determines keep their
+    # arbitrary starting values in the fit
+    observed = np.vstack([group.projection for group in groups])
+    determined = np.linalg.pinv(observed) @ observed
+    unmeasured = np.abs(np.diag(determined) - 1.0) > 1e-8
+    color0[unmeasured] = np.nan
+    cov[unmeasured, :] = cov[:, unmeasured] = np.nan
+    return color0, cov
+
+
 def _check_basis(science: _ColorSpaceBase, control: _ColorSpaceBase) -> None:
     """Require the same color axes in the science and control fields."""
     if control.n_colors != science.n_colors:
@@ -92,6 +140,7 @@ def nicer(
     color0: np.ndarray | None = None,
     color0_cov: np.ndarray | None = None,
     min_dim: int = 1,
+    control_method: str = "sample",
 ) -> ExtinctionCatalog:
     """Compute NICER extinction estimates for a science field.
 
@@ -108,6 +157,10 @@ def nicer(
         omitted.
     min_dim : int
         Minimum number of observed colors required per source.
+    control_method : str
+        Intrinsic colors from the control field: "sample" (see
+        `control_field_statistics`) or "deconvolved" (see
+        `deconvolved_control_statistics`).
 
     Returns
     -------
@@ -115,10 +168,17 @@ def nicer(
     """
     from pnicer.catalog import ExtinctionCatalog
 
+    if control_method not in ("sample", "deconvolved"):
+        raise ValueError("control_method must be 'sample' or 'deconvolved'")
     ndim = science.n_colors
     if control is not None:
         _check_basis(science, control)
-        intrinsic_mean, intrinsic_cov = control_field_statistics(control)
+        statistics = (
+            control_field_statistics
+            if control_method == "sample"
+            else deconvolved_control_statistics
+        )
+        intrinsic_mean, intrinsic_cov = statistics(control)
     elif color0 is not None:
         intrinsic_mean = np.asarray(color0, dtype=np.float64).ravel()
         if intrinsic_mean.size != ndim:

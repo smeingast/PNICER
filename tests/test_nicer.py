@@ -157,7 +157,8 @@ class TestControlBasis:
 class TestSparseControl:
     """Control fields whose colors come from different sources."""
 
-    def test_unmeasured_color(self, rng):
+    @pytest.mark.parametrize("control_method", ["sample", "deconvolved"])
+    def test_unmeasured_color(self, rng, control_method):
         """A control field without Ks still calibrates J - H."""
         n = 400
         mags = {"J": rng.normal(15.0, 0.1, n), "H": rng.normal(14.4, 0.1, n)}
@@ -165,11 +166,11 @@ class TestSparseControl:
         errs = {b: np.full(n, 0.05) for b in mags}
         law = {"J": 2.5, "H": 1.55, "Ks": 1.0}
         control = Photometry(mags, errs, law)
-        estimate = control.nicer(control)
-        assert abs(estimate.extinction.mean()) < 1e-10
+        estimate = control.nicer(control, control_method=control_method)
+        assert abs(estimate.extinction.mean()) < 1e-8
         # Sources that need the unmeasured color get no estimate
         full = Photometry({**mags, "Ks": np.full(n, 14.2)}, errs, law)
-        mixed = full.nicer(control)
+        mixed = full.nicer(control, control_method=control_method)
         assert np.isnan(mixed.extinction).all() and np.isnan(mixed.variance).all()
 
     def test_indefinite_covariance(self, rng):
@@ -195,3 +196,56 @@ class TestSparseControl:
         col = Colors({"a": np.array([1.0])}, {"a": np.array([0.1])}, {"a": 0.0})
         cat = col.nicer(color0=np.array([0.5]))
         assert np.isnan(cat.extinction[0]) and np.isnan(cat.variance[0])
+
+
+class TestDeconvolvedControl:
+    MEAN = np.array([0.6, 0.2])
+    COV = np.array([[0.010, 0.002], [0.002, 0.004]])
+
+    def _photometry(self, rng, n, missing=0.0, invalid=0):
+        colors = rng.multivariate_normal(self.MEAN, self.COV, n)
+        ks = rng.uniform(12, 14, n)
+        mags = np.column_stack([ks + colors.sum(axis=1), ks + colors[:, 1], ks])
+        errs = rng.uniform(0.02, 0.15, (n, 3))
+        mags += rng.normal(0, errs)
+        mags[rng.random((n, 3)) < missing] = np.nan
+        mags[:invalid, 0] = 25.0  # limits, flagged by the error
+        errs[:invalid, 0] = np.nan
+        bands = ("J", "H", "Ks")
+        return Photometry(
+            dict(zip(bands, mags.T, strict=True)),
+            dict(zip(bands, errs.T, strict=True)),
+            {"J": 2.5, "H": 1.55, "Ks": 1.0},
+        )
+
+    def test_recovers_intrinsic_distribution(self, rng):
+        """The errors are removed, limits ignored, partial sources used."""
+        from pnicer.nicer import (
+            control_field_statistics,
+            deconvolved_control_statistics,
+        )
+
+        control = self._photometry(rng, 20000, missing=0.2, invalid=300)
+        mean, cov = deconvolved_control_statistics(control)
+        np.testing.assert_allclose(mean, self.MEAN, atol=0.005)
+        np.testing.assert_allclose(cov, self.COV, atol=0.0007)
+        mean, cov = control_field_statistics(control)
+        assert mean[0] > 0.7  # limits enter the sample statistics
+        clean = self._photometry(rng, 20000)
+        assert control_field_statistics(clean)[1][0, 0] > 2 * self.COV[0, 0]
+
+    def test_variance_is_calibrated(self, rng):
+        """With the noise removed, the variance matches the actual scatter."""
+        control = self._photometry(rng, 20000)
+        science = self._photometry(rng, 20000)
+        pulls = {}
+        for method in ("sample", "deconvolved"):
+            cat = science.nicer(control, control_method=method)
+            pulls[method] = np.std(cat.extinction / cat.error)
+        assert np.isclose(pulls["deconvolved"], 1.0, atol=0.02)
+        assert pulls["sample"] < 0.85
+
+    def test_invalid_method(self, rng):
+        phot = self._photometry(rng, 100)
+        with pytest.raises(ValueError, match="control_method"):
+            phot.nicer(phot, control_method="xd")
