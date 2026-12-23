@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/smeingast/PNICER/actions/workflows/ci.yml"><img src="https://github.com/smeingast/PNICER/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+"></a>
+  <a href="https://www.python.org"><img src="https://img.shields.io/badge/python-3.12%2B-blue" alt="Python 3.12+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License"></a>
   <a href="https://ui.adsabs.harvard.edu/abs/2017A%26A...601A.137M/abstract"><img src="https://img.shields.io/badge/A%26A-2017%2C%20601%2C%20A137-orange" alt="Paper"></a>
 </p>
@@ -121,7 +121,7 @@ table = catalog.to_table()
 pip install git+https://github.com/smeingast/PNICER.git
 ```
 
-Python 3.11 or newer is required; numpy, scipy, astropy, and scikit-learn are installed automatically. Plotting requires the optional extra: `pip install "pnicer[plot] @ git+https://github.com/smeingast/PNICER.git"`.
+Python 3.12 or newer is required; numpy, scipy, astropy, and scikit-learn are installed automatically. Plotting requires the optional extra: `pip install "pnicer[plot] @ git+https://github.com/smeingast/PNICER.git"`.
 
 ## Method
 
