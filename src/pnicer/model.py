@@ -42,8 +42,11 @@ class PatternCoverageError(ValueError):
     """No control-field source is observed in all bands of a detection pattern."""
 
 
-def _adaptive_grid(a_grid) -> np.ndarray:
-    """Validate the extinction values at which population weights are given."""
+def _adaptive_grid(a_grid, uniform: bool = False) -> np.ndarray:
+    """Validate the extinction values at which population weights are given.
+
+    `uniform` requires equal steps, for sums over the grid without cell widths.
+    """
     a_grid = np.asarray(a_grid, dtype=np.float64)
     if (
         a_grid.ndim != 1
@@ -54,6 +57,12 @@ def _adaptive_grid(a_grid) -> np.ndarray:
         raise ValueError(
             "The adaptive correction requires a finite, strictly increasing, "
             "1-d extinction grid"
+        )
+    steps = np.diff(a_grid)
+    if uniform and steps.size and np.ptp(steps) > 1e-3 * steps.mean():
+        raise ValueError(
+            "The iterative adaptive correction requires a uniformly spaced "
+            "extinction grid"
         )
     return a_grid
 
@@ -578,9 +587,10 @@ class IntrinsicColorModel:
             Number of iterations ("iterative" method only).
         a_grid : ndarray, optional
             Extinction grid on which the population weights are tabulated,
-            strictly increasing.
-            Defaults to a fine grid over [-2, 8] ("exact") or a coarse grid
-            over [-1, 5] ("iterative"), in units of A_ref.
+            strictly increasing, and uniformly spaced for "iterative", whose
+            averages over the posterior are plain sums over the grid. Defaults
+            to a fine grid over [-2, 8] ("exact") or a coarse grid over
+            [-1, 5] ("iterative"), in units of A_ref.
         floor : float
             Completeness floor of the survival weights.
         min_dim : int
@@ -605,7 +615,7 @@ class IntrinsicColorModel:
             science, science_completeness, adaptive
         )
         if a_grid is not None and adaptive:
-            a_grid = _adaptive_grid(a_grid)
+            a_grid = _adaptive_grid(a_grid, uniform=adaptive_method == "iterative")
         terms = self._science_terms(science, min_dim)
         base_log_w = np.log(self.weights)
         coordinates = science.coordinates
@@ -697,11 +707,13 @@ class IntrinsicColorModel:
     ) -> np.ndarray:
         """Reference grid evaluation of the posteriors, shape (N, G).
 
-        Evaluates p(A_g | data) directly on `a_grid`, normalized to unit
-        sum over the grid. With ``adaptive=True`` the extinction-dependent
-        component weights enter the likelihood itself — the "exact"
-        counterpart of the iterative scheme, useful for validation; `a_grid`
-        must then be strictly increasing.
+        Evaluates p(A_g | data) directly on `a_grid`, normalized to unit sum
+        over the grid. The values do not contain the cell widths, so that sums
+        over the grid only approximate integrals if its spacing is uniform.
+        With ``adaptive=True`` the extinction-dependent component weights
+        enter the likelihood itself, the "exact" counterpart of the iterative
+        scheme, useful for validation; `a_grid` must then be strictly
+        increasing.
         """
         self._check_science(science)
         science_completeness = self._check_science_completeness(

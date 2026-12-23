@@ -411,7 +411,7 @@ def adaptive_log_weights(
     """Per-source effective component log-weights (Lombardi 2018, Sect. 2.6).
 
     Iteratively re-weights the mixture components: the current posterior
-    p(A) of each source, evaluated on `a_grid`, weights the
+    p(A) of each source, evaluated on the uniform grid `a_grid`, weights the
     extinction-dependent component weights ``weights_at_extinction``
     (shape (G, K)), giving effective weights for the next pass.
 

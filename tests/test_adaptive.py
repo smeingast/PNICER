@@ -258,6 +258,23 @@ class TestGridValidation:
         with pytest.raises(ValueError, match="strictly increasing"):
             model.posterior_grid(science, a_grid, adaptive=True)
 
+    def test_iterative_requires_uniform_grid(self, population_model):
+        """The averages do not contain the cell widths: a finer part of the
+        grid attracted the estimates."""
+        model, rng = population_model
+        science, _ = _draw_population(rng, 50)
+        a_grid = np.append(np.arange(-1.0, 0.0, 0.01), np.arange(0.0, 5.0, 0.1))
+        options = {"adaptive": True, "adaptive_method": "iterative"}
+        with pytest.raises(ValueError, match="uniformly spaced"):
+            model.posterior(science, a_grid=a_grid, **options)
+        exact = model.posterior(science, adaptive=True, a_grid=a_grid)
+        assert np.isfinite(exact.mean()).any()
+        default = model.posterior(science, **options)
+        for grid in (np.arange(-1.0, 5.25, 0.25), np.linspace(-1, 5, 25, dtype="f4")):
+            np.testing.assert_allclose(
+                model.posterior(science, a_grid=grid, **options).mean(), default.mean()
+            )
+
     def test_plain_grid_may_descend(self, population_model):
         model, rng = population_model
         science, _ = _draw_population(rng, 50)
