@@ -222,6 +222,29 @@ class TestDensityPlane:
         np.testing.assert_array_equal(a.map_num, b.map_num)
 
 
+class TestClippingRoundoff:
+    """Zero scatter must not clip sources through floating-point roundoff."""
+
+    @pytest.mark.parametrize("metric", ["gaussian", "average"])
+    @pytest.mark.parametrize("n_per_pixel", [1, 2, 50])
+    def test_no_source_lost(self, rng, metric, n_per_pixel):
+        from pnicer.mapping import _aggregate_average, _aggregate_kernel
+
+        n_pixels = 2000
+        pix = np.repeat(np.arange(n_pixels), n_per_pixel)
+        ext = np.repeat(rng.normal(0.5, 0.3, n_pixels), n_per_pixel)
+        var = rng.uniform(0.01, 0.1, pix.size)
+        if metric == "average":
+            result = _aggregate_average(ext, var, pix, n_pixels)
+        else:
+            weights = rng.uniform(0.1, 1.0, pix.size)
+            result = _aggregate_kernel(
+                ext, var, weights, pix, n_pixels, nicest=False, alpha=0, k_lambda=1
+            )
+        np.testing.assert_array_equal(result[2], n_per_pixel)
+        np.testing.assert_allclose(result[0], ext[::n_per_pixel], rtol=1e-12)
+
+
 class TestFitsRoundTrip:
     def test_save_and_load(self, rng, tmp_path):
         emap = _small_catalog(rng).build_map(bandwidth=6 / 60)

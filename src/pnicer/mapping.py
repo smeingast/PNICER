@@ -71,6 +71,29 @@ def _pixel_counts(mask: np.ndarray, pixel_idx: np.ndarray, n_pixels: int):
     return np.bincount(pixel_idx[mask], minlength=n_pixels)
 
 
+def _pixel_std(values, pixel_idx, n_pixels):
+    """Unweighted standard deviation of the finite `values` per pixel.
+
+    Two passes (deviations from the pixel mean): the difference of the raw
+    moments loses all digits when the scatter is small.
+    """
+    num = _pixel_counts(np.isfinite(values), pixel_idx, n_pixels)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = _pixel_sums(values, pixel_idx, n_pixels) / num
+        dev2 = (values - mean[pixel_idx]) ** 2
+        return np.sqrt(_pixel_sums(dev2, pixel_idx, n_pixels) / num)
+
+
+def _outside(values, center, limit):
+    """Whether |values - center| exceeds `limit` beyond roundoff.
+
+    Without the tolerance, pixels with a single source or with identical
+    values (zero scatter) lose sources to the last digit of the mean.
+    """
+    with np.errstate(invalid="ignore"):
+        return np.abs(values - center) > limit + 1e-10 * (1.0 + np.abs(center))
+
+
 def build_map(
     catalog: ExtinctionCatalog,
     bandwidth: float | Quantity,
@@ -203,10 +226,9 @@ def _aggregate_average(ext, var, pixel_idx, n_pixels):
     finite = np.isfinite(ext)
     num0 = _pixel_counts(finite, pixel_idx, n_pixels)
     mean0 = _pixel_sums(ext, pixel_idx, n_pixels) / np.where(num0, num0, 1)
-    sq = _pixel_sums(ext**2, pixel_idx, n_pixels) / np.where(num0, num0, 1)
-    std = np.sqrt(np.maximum(sq - mean0**2, 0.0))
+    std = _pixel_std(ext, pixel_idx, n_pixels)
 
-    clipped = np.abs(ext - mean0[pixel_idx]) > 3 * std[pixel_idx]
+    clipped = _outside(ext, mean0[pixel_idx], 3 * std[pixel_idx])
     ext, var = ext.copy(), var.copy()
     ext[clipped], var[clipped] = np.nan, np.nan
 
@@ -262,15 +284,9 @@ def _aggregate_kernel(
     sum_we = _pixel_sums(w_total * ext, pixel_idx, n_pixels)
     with np.errstate(divide="ignore", invalid="ignore"):
         ext0 = sum_we / sum_w
-    finite = np.isfinite(ext)
-    n_fin = _pixel_counts(finite, pixel_idx, n_pixels)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        mean = _pixel_sums(ext, pixel_idx, n_pixels) / n_fin
-        meansq = _pixel_sums(ext**2, pixel_idx, n_pixels) / n_fin
-    std = np.sqrt(np.maximum(meansq - mean**2, 0.0))
+    std = _pixel_std(ext, pixel_idx, n_pixels)
 
-    with np.errstate(invalid="ignore"):
-        clipped = np.abs(ext - ext0[pixel_idx]) > 3 * std[pixel_idx]
+    clipped = _outside(ext, ext0[pixel_idx], 3 * std[pixel_idx])
     ext = np.where(clipped, np.nan, ext)
     var = np.where(clipped, np.nan, var)
     w_spatial = np.where(clipped, np.nan, w_spatial)
