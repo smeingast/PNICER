@@ -155,7 +155,8 @@ class IntrinsicColorModel:
         completeness : CompletenessModel, "fit", or None
             Completeness model for the adaptive correction: "fit" derives it
             from the control-field number counts (band-based input only), a
-            `CompletenessModel` is used as given, None disables it.
+            `CompletenessModel` with the bands of the control field is used
+            as given, None disables it.
         n_init : int
             Number of random starts of the initialization. EM finds local
             maxima; compare `fit_info["log_likelihood"]` between seeds.
@@ -164,6 +165,18 @@ class IntrinsicColorModel:
         -------
         IntrinsicColorModel
         """
+        if isinstance(completeness, CompletenessModel):
+            if not isinstance(control, Photometry):
+                raise ValueError(
+                    "Explicit completeness requires band-based (Photometry) input"
+                )
+            if completeness.band_names != control.band_names:
+                raise ValueError(
+                    f"Completeness bands {completeness.band_names} do not match "
+                    f"the control field's {control.band_names}"
+                )
+        elif completeness is not None and completeness != "fit":
+            raise ValueError("completeness must be a CompletenessModel, 'fit', or None")
         groups = control.pattern_groups(min_dim=1)
         n_used = sum(g.n_sources for g in groups)
         if n_used < min_sources:
@@ -237,10 +250,6 @@ class IntrinsicColorModel:
                     )
             elif isinstance(completeness, CompletenessModel):
                 comp_model = completeness
-        elif completeness not in (None, "fit"):
-            raise ValueError(
-                "Explicit completeness requires band-based (Photometry) input"
-            )
 
         return cls(
             weights=result.weights,
@@ -421,6 +430,16 @@ class IntrinsicColorModel:
                 stacklevel=3,
             )
 
+    @staticmethod
+    def _check_science_completeness(science_completeness, adaptive: bool) -> None:
+        # Its bands are compared in `CompletenessModel.survival`
+        if science_completeness is None:
+            return
+        if not adaptive:
+            raise ValueError("science_completeness requires adaptive=True")
+        if not isinstance(science_completeness, CompletenessModel):
+            raise ValueError("science_completeness must be a CompletenessModel")
+
     def _science_terms(self, science: _ColorSpaceBase, min_dim: int):
         """Posterior terms; NaN for sources the control field does not cover."""
         groups = covered_groups(
@@ -534,8 +553,7 @@ class IntrinsicColorModel:
         """
         self._check_science(science)
         terms = self._science_terms(science, min_dim)
-        if science_completeness is not None and not adaptive:
-            raise ValueError("science_completeness requires adaptive=True")
+        self._check_science_completeness(science_completeness, adaptive)
         base_log_w = np.log(self.weights)
         coordinates = science.coordinates
         extinction_vector = getattr(science, "extinction_vector", None)
@@ -635,8 +653,7 @@ class IntrinsicColorModel:
         counterpart of the iterative scheme, useful for validation.
         """
         self._check_science(science)
-        if science_completeness is not None and not adaptive:
-            raise ValueError("science_completeness requires adaptive=True")
+        self._check_science_completeness(science_completeness, adaptive)
         a_grid = np.asarray(a_grid, dtype=np.float64)
         terms = self._science_terms(science, min_dim)
         if adaptive:

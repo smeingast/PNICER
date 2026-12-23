@@ -94,6 +94,15 @@ class CompletenessModel:
     band_names: tuple[str, ...]
     bands: tuple[BandCompleteness, ...]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "band_names", tuple(self.band_names))
+        object.__setattr__(self, "bands", tuple(self.bands))
+        if len(self.band_names) != len(self.bands):
+            raise ValueError(
+                f"{len(self.band_names)} band names for {len(self.bands)} "
+                "completeness functions"
+            )
+
     @classmethod
     def fit(
         cls,
@@ -115,6 +124,10 @@ class CompletenessModel:
         width: np.ndarray,
     ) -> CompletenessModel:
         """Build a model from known 50% limits and widths (no fitting)."""
+        if not len(band_names) == len(m50) == len(width):
+            raise ValueError("Band names, limits, and widths differ in length")
+        if not np.all(np.isfinite(width) & (np.asarray(width) > 0)):
+            raise ValueError("Completeness widths must be finite and positive")
         bands = tuple(
             BandCompleteness(
                 m50=float(m), width=float(w), alpha=np.nan, log_norm=np.nan

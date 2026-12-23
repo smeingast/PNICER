@@ -40,6 +40,19 @@ class TestCompletenessFit:
         assert abs(model.bands[0].m50 - 16.8) < 0.15
         assert abs(model.bands[1].m50 - 16.2) < 0.15
 
+    def test_invalid_parameters(self):
+        def build(names, m50=(17.0, 16.0), width=(0.3, 0.3)):
+            return CompletenessModel.from_parameters(names, m50, width)
+
+        assert build(["J", "Ks"]).band_names == ("J", "Ks")
+        with pytest.raises(ValueError, match="differ in length"):
+            build(("J", "Ks"), m50=(17.0,), width=(0.3,))
+        with pytest.raises(ValueError, match="1 band names for 2"):
+            CompletenessModel(("J",), build(("J", "Ks")).bands)
+        for bad in (0.0, -0.3, np.nan, np.inf):
+            with pytest.raises(ValueError, match="widths must be"):
+                build(("J", "Ks"), width=(0.3, bad))
+
 
 class TestSurvival:
     def test_zero_extinction_is_unity(self):

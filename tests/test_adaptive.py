@@ -295,6 +295,41 @@ class TestDifferentDepths:
 
 
 class TestCompletenessInput:
+    def test_invalid_input_rejected(self, population_model):
+        """A misspelled option disabled the correction, and bands in another
+        order got the limits of each other."""
+        model, rng = population_model
+        phot, _ = _draw_population(rng, 1000)
+        for completeness in ("typo", "Fit", True):
+            with pytest.raises(ValueError, match="completeness must be"):
+                phot.pnicer(phot, completeness=completeness)
+        for names in (("Ks", "H", "J"), ("J", "H", "K")):
+            other = CompletenessModel.from_parameters(names, M50, WIDTH)
+            with pytest.raises(ValueError, match="do not match the control"):
+                phot.fit_intrinsic_colors(completeness=other)
+            with pytest.raises(ValueError, match="do not match"):
+                model.posterior(phot, adaptive=True, science_completeness=other)
+        for evaluate in (
+            lambda **kw: model.posterior(phot, **kw),
+            lambda **kw: model.posterior_grid(phot, np.zeros(1), **kw),
+        ):
+            with pytest.raises(ValueError, match="must be a CompletenessModel"):
+                evaluate(adaptive=True, science_completeness="fit")
+
+    def test_color_input(self, rng):
+        from pnicer import Colors
+
+        colors = Colors(
+            {"J-H": rng.normal(0.6, 0.1, 200)},
+            {"J-H": np.full(200, 0.05)},
+            {"J-H": 0.95},
+        )
+        other = CompletenessModel.from_parameters(("J", "H"), M50[:2], WIDTH[:2])
+        with pytest.raises(ValueError, match="requires band-based"):
+            colors.fit_intrinsic_colors(completeness=other)
+        with pytest.raises(ValueError, match="completeness must be"):
+            colors.fit_intrinsic_colors(completeness="typo")
+
     def test_limits_not_counted(self):
         """Magnitudes without a valid error (limits) are not detections."""
         control, _ = _draw_population(np.random.default_rng(3), 20000)
