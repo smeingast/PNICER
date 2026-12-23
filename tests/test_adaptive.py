@@ -233,6 +233,41 @@ class TestBiasCorrection:
         assert abs(iterative) < abs(plain)
 
 
+class TestGridValidation:
+    @pytest.mark.parametrize(
+        "a_grid",
+        [
+            np.linspace(3, -1, 41),
+            [0.0, 1.0, 1.0, 2.0],
+            [0.0, np.nan, 1.0],
+            [0.0, np.inf],
+            [[0.0, 1.0]],
+            [],
+        ],
+    )
+    def test_invalid_grids_rejected(self, population_model, a_grid):
+        """Interpolation on a descending grid gives wrong population weights
+        without any message."""
+        model, rng = population_model
+        science, _ = _draw_population(rng, 50)
+        for method in ("exact", "iterative"):
+            with pytest.raises(ValueError, match="strictly increasing"):
+                model.posterior(
+                    science, adaptive=True, adaptive_method=method, a_grid=a_grid
+                )
+        with pytest.raises(ValueError, match="strictly increasing"):
+            model.posterior_grid(science, a_grid, adaptive=True)
+
+    def test_plain_grid_may_descend(self, population_model):
+        model, rng = population_model
+        science, _ = _draw_population(rng, 50)
+        a_grid = np.linspace(-1, 3, 41)
+        np.testing.assert_allclose(
+            model.posterior_grid(science, a_grid[::-1])[:, ::-1],
+            model.posterior_grid(science, a_grid),
+        )
+
+
 class TestExactVsGrid:
     def test_exact_agrees_with_grid_reference(self, population_model):
         """The quadrature-based exact posterior vs the independent grid

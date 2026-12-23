@@ -39,6 +39,22 @@ class PatternCoverageError(ValueError):
     """No control-field source is observed in all bands of a detection pattern."""
 
 
+def _adaptive_grid(a_grid) -> np.ndarray:
+    """Validate the extinction values at which population weights are given."""
+    a_grid = np.asarray(a_grid, dtype=np.float64)
+    if (
+        a_grid.ndim != 1
+        or a_grid.size == 0
+        or not np.isfinite(a_grid).all()
+        or np.any(np.diff(a_grid) <= 0)
+    ):
+        raise ValueError(
+            "The adaptive correction requires a finite, strictly increasing, "
+            "1-d extinction grid"
+        )
+    return a_grid
+
+
 def _json_scalar(value):
     """JSON fallback for numpy scalars and arrays in `fit_info`."""
     if isinstance(value, np.generic | np.ndarray):
@@ -530,7 +546,8 @@ class IntrinsicColorModel:
         n_iter : int
             Number of iterations ("iterative" method only).
         a_grid : ndarray, optional
-            Extinction grid on which the population weights are tabulated.
+            Extinction grid on which the population weights are tabulated,
+            strictly increasing.
             Defaults to a fine grid over [-2, 8] ("exact") or a coarse grid
             over [-1, 5] ("iterative"), in units of A_ref.
         floor : float
@@ -552,8 +569,10 @@ class IntrinsicColorModel:
         ExtinctionPosterior
         """
         self._check_science(science)
-        terms = self._science_terms(science, min_dim)
         self._check_science_completeness(science_completeness, adaptive)
+        if a_grid is not None and adaptive:
+            a_grid = _adaptive_grid(a_grid)
+        terms = self._science_terms(science, min_dim)
         base_log_w = np.log(self.weights)
         coordinates = science.coordinates
         extinction_vector = getattr(science, "extinction_vector", None)
@@ -572,9 +591,7 @@ class IntrinsicColorModel:
             }
             if adaptive_method == "exact":
                 a_table = (
-                    np.arange(-2.0, 8.0 + 1e-9, 0.02)
-                    if a_grid is None
-                    else np.asarray(a_grid, dtype=np.float64)
+                    np.arange(-2.0, 8.0 + 1e-9, 0.02) if a_grid is None else a_grid
                 )
                 shape = terms.a_mean.shape
                 means = np.full(shape, np.nan)
@@ -611,7 +628,6 @@ class IntrinsicColorModel:
                 )
             if a_grid is None:
                 a_grid = np.arange(-1.0, 5.25, 0.25)
-            a_grid = np.asarray(a_grid, dtype=np.float64)
             log_w = np.full(terms.a_mean.shape, np.nan)
             for bands, indices in patterns:
                 weight_table = self._pattern_weights(a_grid, floor, bands, **selection)
@@ -650,11 +666,14 @@ class IntrinsicColorModel:
         Evaluates p(A_g | data) directly on `a_grid`, normalized to unit
         sum over the grid. With ``adaptive=True`` the extinction-dependent
         component weights enter the likelihood itself — the "exact"
-        counterpart of the iterative scheme, useful for validation.
+        counterpart of the iterative scheme, useful for validation; `a_grid`
+        must then be strictly increasing.
         """
         self._check_science(science)
         self._check_science_completeness(science_completeness, adaptive)
-        a_grid = np.asarray(a_grid, dtype=np.float64)
+        a_grid = (
+            _adaptive_grid(a_grid) if adaptive else np.asarray(a_grid, dtype=np.float64)
+        )
         terms = self._science_terms(science, min_dim)
         if adaptive:
             if not self.supports_adaptive:
