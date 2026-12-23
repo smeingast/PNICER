@@ -26,14 +26,16 @@ if TYPE_CHECKING:
 __all__ = ["Colors", "PatternGroup", "Photometry"]
 
 
-# Larger errors carry no information, and their squares can overflow
-_MAX_ERROR = 1e50
+# Larger errors (mag) are placeholders. In the color covariance, the variance of
+# the band cancels only to its own roundoff, about 1e-16 * error^2, which must
+# stay well below the variances of the other bands.
+_MAX_ERROR = 1e3
 
 
 def _valid_errors(errors: np.ndarray) -> np.ndarray:
-    """Mask of usable 1-sigma errors: finite, positive, square representable."""
+    """Mask of usable 1-sigma errors: positive and at most `_MAX_ERROR`."""
     with np.errstate(invalid="ignore"):
-        return (errors > 0) & (errors < _MAX_ERROR)
+        return (errors > 0) & (errors <= _MAX_ERROR)
 
 
 @dataclass(frozen=True)
@@ -304,8 +306,8 @@ class Photometry(_ColorSpaceBase):
         Band magnitudes, one 1-d array per band. Iteration order of the
         mapping defines the band order; NaN marks missing measurements.
     errors : mapping of str to array
-        1-sigma magnitude errors, same keys and lengths. NaN or non-positive
-        errors mark the measurement as missing.
+        1-sigma magnitude errors, same keys and lengths. NaN, non-positive
+        errors, and errors above 1000 mag mark the measurement as missing.
     extinction : mapping of str to float
         Extinction-law coefficients A_band / A_ref for each band (e.g.
         ``{"J": 2.5, "H": 1.55, "Ks": 1.0}`` normalized to Ks).
@@ -525,7 +527,8 @@ class Colors(_ColorSpaceBase):
     colors : mapping of str to array
         Color measurements, one 1-d array per color; NaN = missing.
     errors : mapping of str to array
-        1-sigma color errors, same keys and lengths.
+        1-sigma color errors, same keys and lengths. NaN, non-positive
+        errors, and errors above 1000 mag mark the measurement as missing.
     reddening : mapping of str to float
         Reddening-vector component per color (e.g. ``{"J-H": 0.95}`` for
         E(J-H)/A_ref).
