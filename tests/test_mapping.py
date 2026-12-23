@@ -4,7 +4,7 @@ from astropy.coordinates import SkyCoord
 
 import pnicer
 from pnicer import ExtinctionCatalog, ExtinctionMap
-from pnicer.wcsgrid import distance_sky
+from pnicer.wcsgrid import distance_sky, skycoord2header
 
 STD2FWHM = 2 * np.sqrt(2 * np.log(2))
 
@@ -557,6 +557,56 @@ class TestCoordinates:
         emap = catalog.build_map(4.0, proj_code="ZEA")
         iy, ix = self._source_pixels(emap, coords[:4])
         assert np.all(emap.map_num[iy, ix] > 0)
+
+    @pytest.mark.parametrize("sampling", [1, 2, 3])
+    @pytest.mark.parametrize("lon", [[0.0], [0.0, 1.9], [0.0, 2.0], [0.0, 0.0, 3.0]])
+    def test_small_grids_contain_all_sources(self, lon, sampling):
+        """Sources at the rim of a small field were in no pixel, and a single
+        source on the corner of its pixel."""
+        coords = SkyCoord(lon, np.zeros(len(lon)), unit="deg")
+        catalog = ExtinctionCatalog(
+            np.arange(1.0, len(lon) + 1), np.ones(len(lon)), coords
+        )
+        for metric in ("average", "median"):
+            emap = catalog.build_map(2.0, metric=metric, sampling=sampling)
+            iy, ix = self._source_pixels(emap, coords)
+            assert ix.min() >= 0 and ix.max() < emap.shape[1]
+            assert iy.min() >= 0 and iy.max() < emap.shape[0]
+            assert np.all(emap.map_num[iy, ix] > 0)
+
+    def test_margin_of_random_fields(self, rng):
+        from astropy.wcs import WCS
+
+        for _ in range(200):
+            size = rng.uniform(0, 3)
+            coords = SkyCoord(
+                210 + rng.uniform(0, size, 5), rng.uniform(0, size, 5), unit="deg"
+            )
+            header = skycoord2header(coords, pixsize=rng.uniform(0.05, 1))
+            pixels = np.array(WCS(header).world_to_pixel(coords))
+            shape = np.array([[header["NAXIS1"]], [header["NAXIS2"]]])
+            assert np.all((pixels > -0.5) & (pixels < shape - 0.5))
+
+    @pytest.mark.parametrize(
+        "lat, naxis, crpix",
+        [
+            # As in version 2.1
+            (0.85, (35, 10), (16.33183274205, 4.91779424207)),
+            # Was (35, 11) with CRPIX2 = 5.168: one more row, same pixels
+            (1.0, (35, 12), (16.33181015804, 6.16790122136)),
+        ],
+    )
+    def test_grid_only_enlarged_if_necessary(self, lat, naxis, crpix):
+        coords = SkyCoord([10.0, 12.0, 13.3], [0.0, lat, 0.4], unit="deg")
+        header = skycoord2header(coords, pixsize=0.1)
+        assert (header["NAXIS1"], header["NAXIS2"]) == naxis
+        np.testing.assert_allclose((header["CRPIX1"], header["CRPIX2"]), crpix)
+
+    @pytest.mark.parametrize("lon", [[], [np.nan, np.nan]])
+    def test_no_positions(self, lon):
+        coords = SkyCoord(lon, lon, unit="deg")
+        with pytest.raises(ValueError, match="No finite coordinates"):
+            skycoord2header(coords)
 
     def test_masked_coordinates(self, rng):
         """Masked positions are missing, on both kinds of pixel grids."""

@@ -62,6 +62,24 @@ def centroid_sphere(skycoord: SkyCoord) -> SkyCoord:
     return SkyCoord(lon, lat, frame=skycoord.frame, unit="rad")
 
 
+def _axis_size(pixels: np.ndarray, enlarge: float) -> tuple[int, float]:
+    """Number of pixels and CRPIX for an axis enclosing the positions `pixels`,
+    which are given relative to the reference pixel."""
+    low, high = pixels.min(), pixels.max()
+    naxis = max(int(np.ceil(high - np.floor(low)) * enlarge), 1)
+    crpix = naxis / 2 - (low + high) / 2
+    # This legacy center is half a pixel too low, since pixel n extends from
+    # n - 0.5 to n + 0.5. Without a sufficient margin, sources then lie on the
+    # rim of the first pixel or up to half a pixel outside
+    if enlarge >= 1 and low + crpix < 0.5 + 1e-6:
+        if naxis == 1 and high - low < 1 - 1e-6:
+            crpix += 0.5
+        else:
+            naxis += 1
+            crpix += 1.0
+    return naxis, crpix
+
+
 def skycoord2header(
     skycoord: SkyCoord,
     proj_code: str = "TAN",
@@ -73,7 +91,8 @@ def skycoord2header(
     """Build a FITS WCS header enclosing the given coordinates.
 
     Fields extending more than 100 degrees from their center use an all-sky
-    projection (AIT unless MOL or CAR is given) centered on (0, 0).
+    projection (AIT unless MOL or CAR is given) centered on (0, 0). Every
+    source lies within a pixel, unless `enlarge` is below 1.
 
     Parameters
     ----------
@@ -90,10 +109,14 @@ def skycoord2header(
     **kwargs
         Additional header cards (e.g. ``pv2_1=-30``).
     """
-    centroid = centroid_sphere(skycoord)
+    # NaN positions are common in real catalogs
     lon, lat = lonlat_degrees(skycoord)
-    separation = _fill_masked(skycoord.separation(centroid).degree)
-    allsky = bool(np.nanmax(separation) > 100)
+    finite = np.isfinite(lon) & np.isfinite(lat)
+    if not np.any(finite):
+        raise ValueError("No finite coordinates to build a WCS grid from")
+    centroid = centroid_sphere(skycoord)
+    separation = _fill_masked(skycoord.separation(centroid).degree)[finite]
+    allsky = bool(np.max(separation) > 100)
 
     if allsky and proj_code not in ("AIT", "MOL", "CAR"):
         proj_code = "AIT"
@@ -124,11 +147,7 @@ def skycoord2header(
     for key, value in kwargs.items():
         header[key.upper()] = value
 
-    # Determine the extent of the data in this projection (finite
-    # coordinates only — NaN positions are common in real catalogs)
-    finite = np.isfinite(lon) & np.isfinite(lat)
-    if not np.any(finite):
-        raise ValueError("No finite coordinates to build a WCS grid from")
+    # Determine the extent of the data in this projection
     x, y = wcs.WCS(header).wcs_world2pix(lon[finite], lat[finite], 1)
     outside = ~(np.isfinite(x) & np.isfinite(y))
     if np.any(outside):
@@ -137,14 +156,10 @@ def skycoord2header(
             "the field is too wide. Use another projection, for instance "
             "proj_code='ZEA', or define the grid with header="
         )
-    naxis1 = max(int(np.ceil(x.max() - np.floor(x.min())) * enlarge), 1)
-    naxis2 = max(int(np.ceil(y.max() - np.floor(y.min())) * enlarge), 1)
-    xdelta = (x.min() + x.max()) / 2
-    ydelta = (y.min() + y.max()) / 2
-
+    naxis1, crpix1 = _axis_size(x, enlarge)
+    naxis2, crpix2 = _axis_size(y, enlarge)
     header["NAXIS1"], header["NAXIS2"] = naxis1, naxis2
-    header["CRPIX1"] = naxis1 / 2 - xdelta
-    header["CRPIX2"] = naxis2 / 2 - ydelta
+    header["CRPIX1"], header["CRPIX2"] = crpix1, crpix2
     return header
 
 
