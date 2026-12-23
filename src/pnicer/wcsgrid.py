@@ -19,6 +19,8 @@ __all__ = [
     "unit_vectors",
 ]
 
+_MAX_PIXELS = 1 << 31  # of automatic grids; a map takes about 100 bytes for each
+
 
 def distance_sky(
     lon1: np.ndarray, lat1: np.ndarray, lon2: np.ndarray, lat2: np.ndarray
@@ -90,9 +92,11 @@ def skycoord2header(
 ) -> fits.Header:
     """Build a FITS WCS header enclosing the given coordinates.
 
-    Fields extending more than 100 degrees from their center use an all-sky
-    projection (AIT unless MOL or CAR is given) centered on (0, 0). Every
-    source lies within a pixel, unless `enlarge` is below 1.
+    Fields extending more than 100 degrees from their center, or without a
+    defined center (e.g. two opposite positions), use an all-sky projection
+    (AIT unless MOL or CAR is given) centered on (0, 0). Every source lies
+    within a pixel, unless `enlarge` is below 1. A grid with more than 2^31
+    pixels raises an error.
 
     Parameters
     ----------
@@ -116,7 +120,10 @@ def skycoord2header(
         raise ValueError("No finite coordinates to build a WCS grid from")
     centroid = centroid_sphere(skycoord)
     separation = _fill_masked(skycoord.separation(centroid).degree)[finite]
-    allsky = bool(np.max(separation) > 100)
+    # The mean cosine is the length of the mean unit vector, whose direction is
+    # only roundoff if it vanishes
+    undefined = np.mean(np.cos(np.radians(separation))) < 1e-6
+    allsky = bool(undefined or np.max(separation) > 100)
 
     if allsky and proj_code not in ("AIT", "MOL", "CAR"):
         proj_code = "AIT"
@@ -158,6 +165,14 @@ def skycoord2header(
         )
     naxis1, crpix1 = _axis_size(x, enlarge)
     naxis2, crpix2 = _axis_size(y, enlarge)
+    if naxis1 * naxis2 > _MAX_PIXELS:
+        raise ValueError(
+            f"The map grid would have {naxis1} x {naxis2} pixels of {pixsize:.3g} "
+            "degrees. Use larger pixels (a larger bandwidth or a smaller sampling "
+            "factor), or a projection suited to the size of the field, for "
+            "instance proj_code='ZEA'"
+        )
+
     header["NAXIS1"], header["NAXIS2"] = naxis1, naxis2
     header["CRPIX1"], header["CRPIX2"] = crpix1, crpix2
     return header

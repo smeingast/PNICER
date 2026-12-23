@@ -134,7 +134,7 @@ class ExtinctionCatalog:
             is then unused. By default the grid is derived from the catalog.
         **kwargs
             Additional WCS options (e.g. ``proj_code="TAN"``) of the default
-            grid.
+            grid, which is limited to 2^31 pixels.
 
         For the kernel metrics, sources with non-finite extinction or
         variance, or with variance <= 0, are ignored in all map planes; the

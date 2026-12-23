@@ -602,6 +602,23 @@ class TestCoordinates:
         assert (header["NAXIS1"], header["NAXIS2"]) == naxis
         np.testing.assert_allclose((header["CRPIX1"], header["CRPIX2"]), crpix)
 
+    @pytest.mark.parametrize("lon", [[20.0, 200.0], [10.0, 100.0, 190.0, 280.0]])
+    def test_undefined_center(self, lon):
+        """The center was the direction of a roundoff error, and the grid had
+        2e18 columns."""
+        coords = SkyCoord(lon, np.zeros(len(lon)), unit="deg")
+        catalog = ExtinctionCatalog(np.ones(len(lon)), np.ones(len(lon)), coords)
+        emap = catalog.build_map(4.0)
+        assert "AIT" in emap.map_header["CTYPE1"] and emap.shape[1] < 200
+        iy, ix = self._source_pixels(emap, coords)
+        assert np.all(emap.map_num[iy, ix] > 0)
+
+    def test_grid_too_large(self):
+        coords = SkyCoord([0.0, 179.99], [0.0, 0.0], unit="deg")
+        catalog = ExtinctionCatalog(np.ones(2), np.ones(2), coords)
+        with pytest.raises(ValueError, match=r"pixels of 0.0005 degrees.*proj_code"):
+            catalog.build_map(0.001)
+
     @pytest.mark.parametrize("lon", [[], [np.nan, np.nan]])
     def test_no_positions(self, lon):
         coords = SkyCoord(lon, lon, unit="deg")
