@@ -157,6 +157,32 @@ class TestXDRecovery:
         assert best == 2
 
 
+class TestDegenerateFits:
+    def test_empty_component(self, rng, monkeypatch):
+        """A component far from all data must not turn the fit into NaN."""
+        from pnicer import xd
+
+        phot, _ = _synthetic_photometry(rng, n=2000)
+        groups = phot.pattern_groups()
+        kwargs = {"n_dim": 2, "n_sources": 2000, "random_state": 0}
+        reference = fit_xd(groups, n_components=2, **kwargs)
+        original = xd._initial_parameters
+
+        def with_stray(groups, n_dim, n_components, *args):
+            w, m, c = original(groups, n_dim, n_components - 1, *args)
+            return (
+                np.append(w * 0.99, 0.01),
+                np.vstack([m, [50.0, 50.0]]),
+                np.concatenate([c, 0.01 * np.eye(2)[None]]),
+            )
+
+        monkeypatch.setattr(xd, "_initial_parameters", with_stray)
+        result = fit_xd(groups, n_components=3, **kwargs)
+        assert np.isfinite(result.means).all()
+        assert result.weights[2] < 1e-7
+        np.testing.assert_allclose(result.means[:2], reference.means, atol=1e-3)
+
+
 @pytest.mark.skipif(
     importlib.util.find_spec("extreme_deconvolution") is None,
     reason="Bovy's extreme_deconvolution not installed",

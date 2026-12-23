@@ -265,12 +265,18 @@ def fit_xd(
         weights = resp_sum / n_used
         weights = np.maximum(weights, weight_floor)
         weights /= weights.sum()
-        means = mean_sum / resp_sum[:, None]
-        covariances = m2_sum / resp_sum[:, None, None] - np.einsum(
-            "jd,je->jde", means, means
+        # Components without any responsible source keep their parameters
+        # (at the weight floor) instead of turning NaN
+        filled = resp_sum > 1e-12
+        norm = np.where(filled, resp_sum, 1.0)
+        new_means = mean_sum / norm[:, None]
+        new_covs = m2_sum / norm[:, None, None] - np.einsum(
+            "jd,je->jde", new_means, new_means
         )
-        covariances = 0.5 * (covariances + np.swapaxes(covariances, -1, -2))
-        covariances[:, np.arange(n_dim), np.arange(n_dim)] += reg_covar
+        new_covs = 0.5 * (new_covs + np.swapaxes(new_covs, -1, -2))
+        new_covs[:, np.arange(n_dim), np.arange(n_dim)] += reg_covar
+        means = np.where(filled[:, None], new_means, means)
+        covariances = np.where(filled[:, None, None], new_covs, covariances)
 
         # Converge on the average per-point log-likelihood change (the
         # total can cross zero, which breaks purely relative criteria)
