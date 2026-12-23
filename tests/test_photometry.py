@@ -242,6 +242,31 @@ class TestMaskedInput:
         )
         np.testing.assert_allclose(phot.coordinates.ra.deg, [10.5, 11.0])
 
+    @pytest.mark.parametrize("kind", ["U", "S", "O"])
+    @pytest.mark.parametrize("unit", ["deg", ("hourangle", "deg")])
+    def test_masked_sexagesimal_strings(self, unit, kind):
+        """Only the valid entries can be parsed; the others are missing."""
+        from astropy.table import MaskedColumn
+
+        table = {name: np.ones(3) for name in ("jm", "je", "km", "ke")}
+        lon, lat = np.array(["10:30", "", "11:0"]), np.array(["-5:30", "n/a", "-6:0"])
+        mask = [False, True, False]
+        table["ra"] = MaskedColumn(lon.astype(kind), mask=mask)
+        table["dec"] = MaskedColumn(lat.astype(kind), mask=mask)
+        phot = Photometry.from_table(
+            table,
+            bands={"J": ("jm", "je"), "Ks": ("km", "ke")},
+            extinction=self._law,
+            lon="ra",
+            lat="dec",
+            unit=unit,
+        )
+        factor = 1.0 if unit == "deg" else 15.0
+        np.testing.assert_allclose(
+            phot.coordinates.ra.deg, np.array([10.5, np.nan, 11.0]) * factor
+        )
+        np.testing.assert_allclose(phot.coordinates.dec.deg, [-5.5, np.nan, -6.0])
+
 
 @pytest.mark.parametrize("cls", [Photometry, Colors])
 def test_number_of_features(cls):

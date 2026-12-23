@@ -89,9 +89,18 @@ def _fill_masked(values):
 
 
 def _fill_masked_angles(values):
-    """Like `_fill_masked`, but keeps the unit of a coordinate column."""
-    if not np.any(getattr(values, "mask", False)):
-        return getattr(values, "unmasked", values)  # also sexagesimal strings
+    """Like `_fill_masked`, but keeps the unit of a coordinate column.
+
+    Sexagesimal strings are left to the parser of `SkyCoord`, which accepts
+    NaN among them.
+    """
+    mask = getattr(values, "mask", False)
+    if not np.any(mask):
+        return getattr(values, "unmasked", values)
+    data = np.array(getattr(values, "unmasked", values))
+    if data.dtype.kind in "SUO":
+        strings = data.astype(str) if data.dtype.kind == "S" else data
+        return np.where(mask, np.nan, strings.astype(object))
     filled = _fill_masked(values)
     unit = getattr(values, "unit", None)
     return filled if filled is values or unit is None else Quantity(filled, unit)
