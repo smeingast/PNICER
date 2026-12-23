@@ -76,7 +76,7 @@ class ExtinctionCatalog:
         nicest_k: float = 1.0,
         clip: str | None = "legacy",
         clip_sigma: float = 3.0,
-        clip_side: str | None = None,
+        clip_side: str = "both",
         header: fits.Header | WCS | None = None,
         **kwargs,
     ) -> ExtinctionMap:
@@ -116,17 +116,15 @@ class ExtinctionCatalog:
             `clip_sigma` times the unweighted standard deviation. A single
             precise foreground star can then reject all background stars,
             and the rare stars seen through dense substructure are lost.
-            "robust": distance from the kernel-weighted median, in units of
-            each source's own error combined with the excess scatter of the
-            pixel (from the median absolute deviation). None: no clipping.
+            None: no clipping. The median metric does not clip and ignores
+            this and the following two options.
         clip_sigma : float
             Clipping threshold.
-        clip_side : str, optional
+        clip_side : str
             Reject outliers on "both" sides, or only at "low" or "high"
-            extinction. Defaults to "low" for robust clipping with NICEST,
-            whose correction relies on the rare high-extinction sources, and
-            to "both" otherwise. High outliers such as young stars must then
-            be removed from the catalog beforehand.
+            extinction. The NICEST correction relies on the rare
+            high-extinction sources, which "low" keeps; high outliers such as
+            young stars must then be removed from the catalog beforehand.
         header : fits.Header or WCS, optional
             Existing image grid (e.g. of a dust emission map) on whose pixel
             centers the map is evaluated, in any celestial frame. `sampling`

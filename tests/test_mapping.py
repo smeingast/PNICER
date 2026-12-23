@@ -433,7 +433,7 @@ class TestBlocks:
         "options",
         [
             {"nicest": True},
-            {"nicest": True, "clip": "robust"},
+            {"nicest": True, "clip": None},
             {"metric": "average"},
             {"metric": "median"},
         ],
@@ -523,56 +523,23 @@ class TestClippingOptions:
         weights = np.append(np.full(20, np.exp(-0.5 * 1.5**2)), 1.0)
         value, num = self._one_pixel(ext, var, weights)
         assert num == 1 and value == 0.0  # legacy: all background stars lost
-        for nicest in (False, True):
-            value, num = self._one_pixel(ext, var, weights, nicest, clip="robust")
-            assert num == 20
-            assert abs(value - 2.0) < 0.1
+        assert self._one_pixel(ext, var, weights, clip=None)[1] == 21
+        # The distance of the background stars is on the high side
+        assert self._one_pixel(ext, var, weights, clip_side="low")[1] == 21
+        assert self._one_pixel(ext, var, weights, clip_side="high")[1] == 1
 
     def test_rare_high_extinction_star(self):
         """99 stars at A = 0.2 and one behind a filament at A = 1.2."""
         ext, var = np.append(np.full(99, 0.2), 1.2), np.full(100, 0.03**2)
         assert self._one_pixel(ext, var, 1.0, nicest=True)[1] == 99
-        assert self._one_pixel(ext, var, 1.0, nicest=True, clip=None)[1] == 100
-        # The default side of build_map for robust clipping with NICEST
-        robust = {"clip": "robust", "clip_side": "low"}
-        value, num = self._one_pixel(ext, var, 1.0, nicest=True, **robust)
-        assert num == 100
+        assert self._one_pixel(ext, var, 1.0, clip_side="high")[1] == 99
         boost = 10 ** (1 / 3)
         beta = np.log(10) / 3
         expected = (99 * 0.2 + boost * 1.2) / (99 + boost) - beta * 0.03**2
-        assert np.isclose(value, expected, atol=1e-3)
-        # Without NICEST, robust clipping defaults to both sides
-        assert self._one_pixel(ext, var, 1.0, clip="robust")[1] == 99
-        assert self._one_pixel(ext, var, 1.0, clip="robust", clip_side="low")[1] == 100
-
-    def test_robust_rejection_rate(self, rng):
-        """Gaussian sources with unequal errors are rejected at the nominal
-        3-sigma rate, whatever their error."""
-        from pnicer.mapping import _clip
-
-        n_pixels, n = 1000, 200
-        pix = np.repeat(np.arange(n_pixels), n)
-        std = rng.choice([0.05, 0.4], pix.size)
-        ext = 0.5 + rng.normal(0, std)
-        kwargs = {"clip_sigma": 3.0, "clip_side": "both"}
-        args = (ext, std**2, np.ones(pix.size), pix, n_pixels)
-        robust = _clip(*args, clip="robust", **kwargs)
-        for value in (0.05, 0.4):
-            assert robust[std == value].mean() < 0.004
-        assert robust[std == 0.4].mean() > 0.001
-
-    def test_weighted_median(self, rng):
-        from pnicer.mapping import _pixel_median
-
-        values = np.array([3.0, 1.0, 2.0, 5.0, np.nan, 1.0, 9.0, 4.0])
-        weights = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0, 0.0])
-        pix = np.array([0, 0, 0, 2, 2, 3, 3, 4])
-        median = _pixel_median(values, weights, pix, 5)
-        np.testing.assert_array_equal(median, [2.0, np.nan, 5.0, 9.0, np.nan])
-        values, pix = rng.normal(size=3000), rng.integers(0, 100, 3000)
-        median = _pixel_median(values, np.ones(3000), pix, 100)
-        expected = [np.median(values[pix == p]) for p in range(100)]
-        np.testing.assert_allclose(median, expected, rtol=1e-12)
+        for options in ({"clip": None}, {"clip_side": "low"}, {"clip_sigma": 11.0}):
+            value, num = self._one_pixel(ext, var, 1.0, nicest=True, **options)
+            assert num == 100
+            assert np.isclose(value, expected, rtol=1e-12)
 
     def test_build_map(self, rng):
         """Options reach the aggregation and the header; default is v2.1."""
@@ -588,15 +555,40 @@ class TestClippingOptions:
         none = catalog.build_map(bandwidth=0.1, clip=None)
         assert np.all(none.map_num >= default.map_num)
         assert none.map_num.sum() > default.map_num.sum()
-        robust = catalog.build_map(bandwidth=0.1, clip="robust", nicest=True)
-        assert robust.prime_header["CLIP"] == "robust"
-        assert robust.prime_header["CLIPSIDE"] == "low"
-        average = catalog.build_map(bandwidth=0.1, metric="average", clip="robust")
-        assert abs(np.nanmedian(average.map_ext) - 0.5) < 0.1
-        with pytest.raises(ValueError, match="clip must be"):
-            catalog.build_map(bandwidth=0.1, clip="mad")
-        with pytest.raises(ValueError, match="median metric does not clip"):
-            catalog.build_map(bandwidth=0.1, metric="median", clip="robust")
+        assert none.prime_header["CLIP"] == "none"
+        assert "CLIPSIG" not in none.prime_header
+        for metric in ("gaussian", "average"):
+            kwargs = {"bandwidth": 0.1, "metric": metric, "clip_sigma": 2.0}
+            low = catalog.build_map(**kwargs, clip_side="low")
+            both = catalog.build_map(**kwargs)
+            assert low.map_num.sum() > both.map_num.sum()
+            assert low.prime_header["CLIP"] == "legacy"
+            assert low.prime_header["CLIPSIG"] == 2.0
+            assert low.prime_header["CLIPSIDE"] == "low"
+
+    def test_median_ignores_options(self, rng):
+        catalog = _small_catalog(rng)
+        default = catalog.build_map(bandwidth=0.1, metric="median")
+        other = catalog.build_map(
+            bandwidth=0.1, metric="median", clip_sigma=0.1, clip_side="low"
+        )
+        np.testing.assert_array_equal(other.map_ext, default.map_ext)
+        np.testing.assert_array_equal(other.map_num, default.map_num)
+        assert other.prime_header["CLIP"] == "none"
+
+    @pytest.mark.parametrize(
+        "options, match",
+        [
+            ({"clip": "robust"}, "clip must be"),
+            ({"clip_side": None}, "clip_side must be"),
+            ({"clip_sigma": 0.0}, "clip_sigma must be"),
+            ({"clip_sigma": np.nan}, "clip_sigma must be"),
+            ({"clip_sigma": np.inf}, "clip_sigma must be"),
+        ],
+    )
+    def test_invalid_options(self, rng, options, match):
+        with pytest.raises(ValueError, match=match):
+            _small_catalog(rng, n=20).build_map(bandwidth=0.1, **options)
 
 
 class TestClippingRoundoff:

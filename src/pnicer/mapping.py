@@ -110,54 +110,20 @@ def _pixel_std(values, pixel_idx, n_pixels):
         return np.sqrt(_pixel_sums(dev2, pixel_idx, n_pixels) / num)
 
 
-def _pixel_median(values, weights, pixel_idx, n_pixels):
-    """Weighted median of `values` per pixel; NaN for pixels without weight."""
-    good = np.isfinite(values) & (weights > 0)
-    pix, values, weights = pixel_idx[good], values[good], weights[good]
-    order = np.lexsort((values, pix))
-    pix, values = pix[order], values[order]
-    total = _pixel_sums(weights, pix, n_pixels)
-    bounds = np.searchsorted(pix, np.arange(n_pixels + 1))
-    filled = bounds[1:] > bounds[:-1]
-    # Cumulative weight in units of the pixel total: runs from p to p + 1 for
-    # the p-th filled pixel
-    cumulative = np.cumsum(weights[order] / total[pix])
-    half = np.arange(filled.sum()) + 0.5
-    first, last = bounds[:-1][filled], bounds[1:][filled] - 1
-    # The two central values coincide unless the weight splits evenly
-    lower = np.clip(np.searchsorted(cumulative, half - 1e-9), first, last)
-    upper = np.clip(np.searchsorted(cumulative, half + 1e-9), first, last)
-    median = np.full(n_pixels, np.nan)
-    median[filled] = 0.5 * (values[lower] + values[upper])
-    return median
-
-
-def _clip(ext, var, weights, pixel_idx, n_pixels, *, clip, clip_sigma, clip_side):
+def _clip(ext, weights, pixel_idx, n_pixels, *, clip, clip_sigma, clip_side):
     """Mask of sources rejected as outliers of their pixel.
 
-    See `ExtinctionCatalog.build_map` for the methods. `weights` are the
-    weights of the central value: kernel and inverse variance for "legacy",
-    kernel only for "robust".
+    Distance from the mean with `weights` (kernel and inverse variance),
+    compared with the unweighted scatter; see `ExtinctionCatalog.build_map`.
     """
     if clip is None:
         return np.zeros(ext.size, dtype=bool)
-    if clip == "legacy":
-        with np.errstate(divide="ignore", invalid="ignore"):
-            center = _pixel_sums(weights * ext, pixel_idx, n_pixels) / _pixel_sums(
-                weights, pixel_idx, n_pixels
-            )
-        limit = clip_sigma * _pixel_std(ext, pixel_idx, n_pixels)[pixel_idx]
-    else:
-        center = _pixel_median(ext, weights, pixel_idx, n_pixels)
-        mad = _pixel_median(
-            np.abs(ext - center[pixel_idx]), weights, pixel_idx, n_pixels
+    with np.errstate(divide="ignore", invalid="ignore"):
+        center = _pixel_sums(weights * ext, pixel_idx, n_pixels) / _pixel_sums(
+            weights, pixel_idx, n_pixels
         )
-        # Scatter in excess of the typical error, plus each source's own error
-        var = np.where(_usable(ext, var), var, 0.0)
-        typical = _pixel_median(var, weights, pixel_idx, n_pixels)
-        excess = np.maximum((_MAD2STD * mad) ** 2 - typical, 0.0)
-        limit = clip_sigma * np.sqrt(excess[pixel_idx] + var)
     center = center[pixel_idx]
+    limit = clip_sigma * _pixel_std(ext, pixel_idx, n_pixels)[pixel_idx]
     outside = _outside(ext, center, limit)
     with np.errstate(invalid="ignore"):
         if clip_side == "low":
@@ -209,7 +175,7 @@ def build_map(
     nicest_k: float = 1.0,
     clip: str | None = "legacy",
     clip_sigma: float = 3.0,
-    clip_side: str | None = None,
+    clip_side: str = "both",
     header: fits.Header | WCS | None = None,
     **kwargs,
 ) -> ExtinctionMap:
@@ -231,14 +197,12 @@ def build_map(
         raise ValueError("FWHM is only valid for the gaussian metric")
     if nicest and metric in ("average", "median"):
         raise ValueError(f"NICEST is not implemented for the {metric} metric")
-    if clip not in ("legacy", "robust", None):
-        raise ValueError("clip must be 'legacy', 'robust', or None")
-    if clip_side not in ("both", "low", "high", None):
-        raise ValueError("clip_side must be 'both', 'low', 'high', or None")
-    if metric == "median" and (clip == "robust" or clip_side is not None):
-        raise ValueError("The median metric does not clip")
-    if clip_side is None:
-        clip_side = "low" if nicest and clip == "robust" else "both"
+    if clip not in ("legacy", None):
+        raise ValueError("clip must be 'legacy' or None")
+    if not (np.isfinite(clip_sigma) and clip_sigma > 0):
+        raise ValueError("clip_sigma must be finite and positive")
+    if clip_side not in ("both", "low", "high"):
+        raise ValueError("clip_side must be 'both', 'low', or 'high'")
     clipping = {"clip": clip, "clip_sigma": clip_sigma, "clip_side": clip_side}
     if catalog.coordinates is None:
         raise ValueError("Map building requires source coordinates")
@@ -380,7 +344,6 @@ def _aggregate_average(
     """
     clipped = _clip(
         ext,
-        var,
         np.where(np.isfinite(ext), 1.0, np.nan),
         pixel_idx,
         n_pixels,
@@ -463,8 +426,7 @@ def _aggregate_kernel(
     # Outlier clipping, before any NICEST weight
     clipped = _clip(
         ext,
-        var,
-        w_total if clip == "legacy" else w_spatial,
+        w_total,
         pixel_idx,
         n_pixels,
         clip=clip,
