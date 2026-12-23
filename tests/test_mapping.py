@@ -257,6 +257,82 @@ class TestKernelNormalization:
         assert np.isfinite(emap.map_ext).any()
 
 
+class TestTargetGrid:
+    """Maps evaluated on the pixels of an existing image."""
+
+    def test_own_header_reproduces_map(self, rng):
+        catalog = _small_catalog(rng)
+        reference = catalog.build_map(bandwidth=0.1, nicest=True)
+        emap = catalog.build_map(
+            bandwidth=0.1, nicest=True, header=reference.map_header
+        )
+        assert emap.shape == reference.shape
+        for name in ("map_ext", "map_var", "map_num", "map_density", "map_neff"):
+            np.testing.assert_allclose(
+                getattr(emap, name), getattr(reference, name), rtol=1e-7
+            )
+
+    def test_other_frame_and_projection(self, rng, tmp_path):
+        """An equatorial, rotated grid with a third axis for a Galactic
+        catalog: pixels hold the value of the brute-force calculation."""
+        from astropy.wcs import WCS
+
+        catalog = _small_catalog(rng)
+        center = SkyCoord(l=210.0, b=-19.0, frame="galactic", unit="deg").icrs
+        wcs = WCS(naxis=3)
+        wcs.wcs.ctype = ["RA---SIN", "DEC--SIN", "FREQ"]
+        wcs.wcs.crval = [center.ra.deg, center.dec.deg, 1.0]
+        wcs.wcs.crpix = [16.0, 11.0, 1.0]
+        cos, sin = np.cos(0.3), np.sin(0.3)
+        wcs.wcs.pc = [[cos, -sin, 0], [sin, cos, 0], [0, 0, 1]]
+        wcs.wcs.cdelt = [-0.01, 0.01, 1.0]
+        wcs.array_shape = (1, 20, 30)
+        header = wcs.to_header()
+        header.insert(0, ("NAXIS", 3))
+        for i, n in enumerate((30, 20, 1)):
+            header.insert(i + 1, (f"NAXIS{i + 1}", n))
+
+        emap = catalog.build_map(bandwidth=0.1, header=header)
+        assert emap.shape == (20, 30)
+        same = catalog.build_map(bandwidth=0.1, header=wcs)
+        np.testing.assert_allclose(emap.map_ext, same.map_ext, rtol=1e-10)
+        path = str(tmp_path / "map.fits")
+        emap.save(path)
+        out = WCS(ExtinctionMap.from_fits(path).map_header)
+        for iy, ix in [(10, 15), (0, 0), (19, 4)]:
+            pos = out.pixel_to_world(ix, iy).galactic
+            if (iy, ix) == (10, 15):
+                assert pos.separation(center).arcsec < 1e-3
+            ext, var, num, _ = _brute_force_pixel(catalog, pos.l.deg, pos.b.deg, 0.1)
+            assert np.isclose(emap.map_ext[iy, ix], ext, atol=1e-8)
+            assert np.isclose(emap.map_var[iy, ix], var, atol=1e-10)
+            assert emap.map_num[iy, ix] == num
+
+    def test_grid_independent_of_catalog(self, rng):
+        catalog = _small_catalog(rng)
+        header = catalog.build_map(bandwidth=0.1).map_header
+        part = ExtinctionCatalog(
+            catalog.extinction[:50], catalog.variance[:50], catalog.coordinates[:50]
+        )
+        emap = part.build_map(bandwidth=0.1, header=header)
+        assert emap.shape == (header["NAXIS2"], header["NAXIS1"])
+
+    def test_invalid_targets(self, rng):
+        from astropy.io import fits
+        from astropy.wcs import WCS
+
+        catalog = _small_catalog(rng, n=50)
+        header = catalog.build_map(bandwidth=0.1).map_header
+        with pytest.raises(ValueError, match="conflict with a target"):
+            catalog.build_map(bandwidth=0.1, header=header, proj_code="CAR")
+        with pytest.raises(ValueError, match="no celestial axes"):
+            catalog.build_map(bandwidth=0.1, header=fits.Header())
+        shapeless = WCS(naxis=2)
+        shapeless.wcs.ctype = ["GLON-TAN", "GLAT-TAN"]
+        with pytest.raises(ValueError, match="no shape"):
+            catalog.build_map(bandwidth=0.1, header=shapeless)
+
+
 class TestKernelSupport:
     @pytest.mark.parametrize("metric", ["epanechnikov", "triangular"])
     def test_only_sources_with_weight(self, rng, metric):

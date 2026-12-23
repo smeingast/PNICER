@@ -8,7 +8,9 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 
 if TYPE_CHECKING:
+    from astropy.io import fits
     from astropy.units import Quantity
+    from astropy.wcs import WCS
 
     from pnicer.mapping import ExtinctionMap
 
@@ -75,6 +77,7 @@ class ExtinctionCatalog:
         clip: str | None = "legacy",
         clip_sigma: float = 3.0,
         clip_side: str | None = None,
+        header: fits.Header | WCS | None = None,
         **kwargs,
     ) -> ExtinctionMap:
         """Build a smoothed extinction map from the catalog.
@@ -124,8 +127,13 @@ class ExtinctionCatalog:
             whose correction relies on the rare high-extinction sources, and
             to "both" otherwise. High outliers such as young stars must then
             be removed from the catalog beforehand.
+        header : fits.Header or WCS, optional
+            Existing image grid (e.g. of a dust emission map) on whose pixel
+            centers the map is evaluated, in any celestial frame. `sampling`
+            is then unused. By default the grid is derived from the catalog.
         **kwargs
-            Additional WCS options (e.g. ``proj_code="TAN"``).
+            Additional WCS options (e.g. ``proj_code="TAN"``) of the default
+            grid.
 
         For the kernel metrics, sources with non-finite extinction or
         variance, or with variance <= 0, are ignored in all map planes; the
@@ -150,6 +158,7 @@ class ExtinctionCatalog:
             clip=clip,
             clip_sigma=clip_sigma,
             clip_side=clip_side,
+            header=header,
             **kwargs,
         )
 

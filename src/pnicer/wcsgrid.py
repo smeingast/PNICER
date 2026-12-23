@@ -11,6 +11,7 @@ __all__ = [
     "centroid_sphere",
     "data2grid",
     "distance_sky",
+    "header2grid",
     "skycoord2header",
     "unit_vectors",
 ]
@@ -154,3 +155,41 @@ def data2grid(
     xv, yv = np.meshgrid(np.arange(header["NAXIS1"]), np.arange(header["NAXIS2"]))
     lon, lat = grid_wcs.wcs_pix2world(xv, yv, 0)
     return header, lon, lat
+
+
+def header2grid(
+    target: fits.Header | wcs.WCS, frame
+) -> tuple[fits.Header, np.ndarray, np.ndarray]:
+    """Pixel centers of an existing image grid in a given coordinate frame.
+
+    Parameters
+    ----------
+    target : fits.Header or WCS
+        Celestial grid with a defined shape (NAXISn cards, or
+        ``WCS.array_shape``). Additional axes are ignored.
+    frame : astropy frame
+        Frame of the returned coordinates.
+
+    Returns
+    -------
+    header : fits.Header
+        Two-dimensional celestial WCS header of the grid.
+    lon, lat : ndarray, shape (NAXIS2, NAXIS1)
+        Pixel centers in `frame`, in degrees; NaN outside the projection.
+    """
+    grid_wcs = target if isinstance(target, wcs.WCS) else wcs.WCS(target)
+    if not grid_wcs.has_celestial:
+        raise ValueError("The target grid has no celestial axes")
+    grid_wcs = grid_wcs.celestial
+    if grid_wcs.array_shape is None:
+        raise ValueError("The target grid has no shape (NAXIS1 and NAXIS2)")
+    if grid_wcs.has_distortion:
+        raise ValueError("Target grids with distortion terms are not supported")
+    naxis2, naxis1 = grid_wcs.array_shape
+    xv, yv = np.meshgrid(np.arange(naxis1), np.arange(naxis2))
+    coords = grid_wcs.pixel_to_world(xv, yv).transform_to(frame)
+    header = grid_wcs.to_header()
+    header.insert(0, ("NAXIS", 2))
+    header.insert(1, ("NAXIS1", naxis1))
+    header.insert(2, ("NAXIS2", naxis2))
+    return header, coords.spherical.lon.degree, coords.spherical.lat.degree

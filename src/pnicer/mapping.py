@@ -19,10 +19,11 @@ import numpy as np
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
-from pnicer.wcsgrid import data2grid, distance_sky, unit_vectors
+from pnicer.wcsgrid import data2grid, distance_sky, header2grid, unit_vectors
 
 if TYPE_CHECKING:
     from astropy.units import Quantity
+    from astropy.wcs import WCS
 
     from pnicer.catalog import ExtinctionCatalog
 
@@ -187,6 +188,7 @@ def build_map(
     clip: str | None = "legacy",
     clip_sigma: float = 3.0,
     clip_side: str | None = None,
+    header: fits.Header | WCS | None = None,
     **kwargs,
 ) -> ExtinctionMap:
     """Build a smoothed extinction map from an `ExtinctionCatalog`.
@@ -226,17 +228,25 @@ def build_map(
 
     r_mask = _search_radius(metric, bandwidth)
 
-    kwargs.setdefault("proj_code", "TAN")
-    map_header, grid_lon, grid_lat = data2grid(
-        catalog.coordinates, pixsize=pixsize, **kwargs
-    )
+    if header is None:
+        kwargs.setdefault("proj_code", "TAN")
+        map_header, grid_lon, grid_lat = data2grid(
+            catalog.coordinates, pixsize=pixsize, **kwargs
+        )
+    elif kwargs:
+        raise ValueError(f"WCS options {sorted(kwargs)} conflict with a target header")
+    else:
+        map_header, grid_lon, grid_lat = header2grid(
+            header, catalog.coordinates.frame.replicate_without_data()
+        )
     map_shape = grid_lon.shape
     n_pixels = grid_lon.size
 
     prime_header = fits.Header()
     prime_header["BWIDTH"] = (bandwidth, "Bandwidth of kernel (degrees)")
     prime_header["METRIC"] = (metric, "Metric used to create this map")
-    prime_header["SAMPLING"] = (sampling, "Sampling factor of map")
+    if header is None:
+        prime_header["SAMPLING"] = (sampling, "Sampling factor of map")
     prime_header["NICEST"] = (nicest, "Whether NICEST was activated")
     if nicest:
         prime_header["NICALPHA"] = (alpha, "NICEST number-count slope")
