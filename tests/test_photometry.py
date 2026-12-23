@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 import numpy as np
 import pytest
 
@@ -112,6 +114,72 @@ class TestPhotometry:
         assert phot.n_sources == 2
         assert np.allclose(phot.colors[:, 0], [1.0, 0.8])
         assert phot.coordinates is not None
+
+
+class TestMaskedInput:
+    """Masked entries are missing measurements, whatever value they hide."""
+
+    @staticmethod
+    def _table():
+        from astropy.table import MaskedColumn, Table
+
+        mask = [False, True, False]
+        return Table(
+            {
+                "jm": MaskedColumn([15.0, 99.0, 14.0], mask=mask),
+                "je": [0.05, 0.05, 0.05],
+                "hm": [14.5, 14.4, 13.5],
+                "he": MaskedColumn([0.04, 0.04, 0.04], mask=[False, False, True]),
+                "km": MaskedColumn([14, 14, 13], mask=False),  # integer column
+                "ke": [0.05, 0.05, 0.05],
+                "ra": MaskedColumn([10.0, 11.0, 0.0], mask=[False, False, True]),
+                "dec": [-5.0, -6.0, -7.0],
+            }
+        )
+
+    _bands: ClassVar = {"J": ("jm", "je"), "H": ("hm", "he"), "Ks": ("km", "ke")}
+    _law: ClassVar = {"J": 2.5, "H": 1.55, "Ks": 1.0}
+
+    def test_from_table_masked_columns(self):
+        phot = Photometry.from_table(
+            self._table(), bands=self._bands, extinction=self._law, lon="ra", lat="dec"
+        )
+        np.testing.assert_array_equal(
+            phot.observed_bands,
+            [[True, True, True], [False, True, True], [True, False, True]],
+        )
+        assert np.isnan(phot.magnitudes[1, 0])
+        # The fill value 99 must not produce an extinction of tens of mag
+        ext = phot.nicer(color0=np.array([0.5, 0.2])).extinction
+        assert np.all(np.abs(ext) < 2)
+        ra = np.asarray(phot.coordinates.ra.deg)
+        np.testing.assert_array_equal(np.isfinite(ra), [True, True, False])
+
+    def test_constructor_masked_arrays(self):
+        mags = np.ma.masked_values([15.0, 99.0], 99.0)
+        errs = np.array([0.05, 0.05])
+        phot = Photometry(
+            magnitudes={"J": mags, "Ks": np.array([14.0, 14.0])},
+            errors={"J": errs, "Ks": errs},
+            extinction={"J": 2.5, "Ks": 1.0},
+        )
+        assert np.isnan(phot.colors[1, 0])
+        assert mags.data[1] == 99.0  # input left untouched
+        col = Colors(colors={"a": mags}, errors={"a": errs}, reddening={"a": 1.0})
+        assert np.isnan(col.colors[1, 0])
+
+    def test_masked_quantity_column(self):
+        from astropy.table import QTable
+
+        table = self._table()
+        for name in table.colnames:
+            table[name].unit = "deg" if name in ("ra", "dec") else "mag"
+        table = QTable(table)
+        phot = Photometry.from_table(
+            table, bands=self._bands, extinction=self._law, lon="ra", lat="dec"
+        )
+        assert not phot.observed_bands[1, 0]
+        assert not phot.observed_bands[2, 1]
 
 
 class TestColors:

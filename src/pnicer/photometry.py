@@ -56,11 +56,32 @@ class PatternGroup:
         return self.indices.size
 
 
+def _fill_masked(values):
+    """Float array with NaN at masked entries; unmasked input passes through.
+
+    `np.asarray` silently drops the mask of masked arrays and masked table
+    columns and exposes the fill values underneath (e.g. 99.99).
+    """
+    mask = getattr(values, "mask", None)
+    # pandas objects have an unrelated `mask` method
+    if mask is None or callable(mask):
+        return values
+    data = np.array(getattr(values, "unmasked", values), dtype=np.float64)
+    data[np.broadcast_to(np.asarray(mask), data.shape)] = np.nan
+    return data
+
+
 def _as_2d_float(
     values: Mapping[str, np.ndarray], names: tuple[str, ...]
 ) -> np.ndarray:
-    """Stack a name-keyed mapping of 1-d arrays into an (n_names, N) float array."""
-    arrays = [np.asarray(values[name], dtype=np.float64).ravel() for name in names]
+    """Stack a name-keyed mapping of 1-d arrays into an (n_names, N) float array.
+
+    Masked entries become NaN (missing).
+    """
+    arrays = [
+        np.asarray(_fill_masked(values[name]), dtype=np.float64).ravel()
+        for name in names
+    ]
     lengths = {a.size for a in arrays}
     if len(lengths) != 1:
         raise ValueError(f"All input arrays must have equal length, got {lengths}")
@@ -392,7 +413,8 @@ class Photometry(_ColorSpaceBase):
         ----------
         table
             Anything supporting column access by name (astropy Table,
-            FITS record array, pandas DataFrame, dict of arrays).
+            FITS record array, pandas DataFrame, dict of arrays). Masked
+            entries are treated as missing (NaN).
         bands : mapping of str to (str, str)
             Band name -> (magnitude column, error column); order defines the
             color basis.
@@ -405,14 +427,19 @@ class Photometry(_ColorSpaceBase):
         unit : str
             Unit of the coordinate columns.
         """
-        magnitudes = {name: np.asarray(table[m]) for name, (m, _) in bands.items()}
-        errors = {name: np.asarray(table[e]) for name, (_, e) in bands.items()}
+        magnitudes = {
+            name: np.asarray(_fill_masked(table[m])) for name, (m, _) in bands.items()
+        }
+        errors = {
+            name: np.asarray(_fill_masked(table[e])) for name, (_, e) in bands.items()
+        }
         coordinates = None
         if lon is not None and lat is not None:
+            lon_deg, lat_deg = _fill_masked(table[lon]), _fill_masked(table[lat])
             kw = (
-                {"l": table[lon], "b": table[lat]}
+                {"l": lon_deg, "b": lat_deg}
                 if frame == "galactic"
-                else {"ra": table[lon], "dec": table[lat]}
+                else {"ra": lon_deg, "dec": lat_deg}
             )
             coordinates = SkyCoord(frame=frame, unit=unit, **kw)
         return cls(
