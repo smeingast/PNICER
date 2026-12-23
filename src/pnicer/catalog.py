@@ -90,7 +90,7 @@ class ExtinctionCatalog:
             (gaussian metric only).
         nicest : bool
             Apply the NICEST correction (Lombardi 2009) for unresolved
-            substructure and foreground bias.
+            substructure and foreground bias (kernel metrics only).
         alpha : float
             NICEST number-count slope (1/3 for the NIR K band).
         nicest_k : float

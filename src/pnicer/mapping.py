@@ -116,6 +116,8 @@ def build_map(
         raise ValueError("Sampling factor must be an integer") from None
     if use_fwhm and metric != "gaussian":
         raise ValueError("FWHM is only valid for the gaussian metric")
+    if nicest and metric in ("average", "median"):
+        raise ValueError(f"NICEST is not implemented for the {metric} metric")
     if catalog.coordinates is None:
         raise ValueError("Map building requires source coordinates")
 
@@ -140,6 +142,9 @@ def build_map(
     prime_header["METRIC"] = (metric, "Metric used to create this map")
     prime_header["SAMPLING"] = (sampling, "Sampling factor of map")
     prime_header["NICEST"] = (nicest, "Whether NICEST was activated")
+    if nicest:
+        prime_header["NICALPHA"] = (alpha, "NICEST number-count slope")
+        prime_header["NICK"] = (nicest_k, "NICEST extinction coefficient")
 
     # Pixel-source pairs within the mask radius (exact radius query),
     # processed in pixel blocks to bound the pair-array memory. Sources

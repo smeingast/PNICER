@@ -203,6 +203,21 @@ class TestNicestVariance:
         assert 0.8 < np.nanmedian(scatter / reported) < 1.2
 
 
+class TestNicestOptions:
+    @pytest.mark.parametrize("metric", ["average", "median"])
+    def test_rejected_where_not_implemented(self, rng, metric):
+        """These metrics ignored the flag, but the header claimed NICEST."""
+        with pytest.raises(ValueError, match="NICEST is not implemented"):
+            _small_catalog(rng).build_map(bandwidth=0.1, metric=metric, nicest=True)
+
+    def test_parameters_in_header(self, rng):
+        emap = _small_catalog(rng).build_map(
+            bandwidth=0.1, nicest=True, alpha=0.2, nicest_k=1.55
+        )
+        assert emap.prime_header["NICALPHA"] == 0.2
+        assert emap.prime_header["NICK"] == 1.55
+
+
 class TestDensityPlane:
     @pytest.mark.parametrize("nicest", [False, True])
     def test_sources_without_estimate_excluded(self, rng, nicest):
