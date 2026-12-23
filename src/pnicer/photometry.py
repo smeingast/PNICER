@@ -293,6 +293,24 @@ class _ColorSpaceBase:
         return control.posterior(self, adaptive=adaptive, **kwargs)
 
 
+def check_band_order(
+    science: _ColorSpaceBase, band_names: tuple[str, ...] | None, reference: str
+) -> None:
+    """Reject science data with the bands of `reference` in another order.
+
+    The colors are formed from consecutive bands, so that another order gives
+    other colors; their names alone do not show that they are related. Inputs
+    without band names are not checked.
+    """
+    names = getattr(science, "band_names", None)
+    if names is None or band_names is None or names == band_names:
+        return
+    if sorted(names) == sorted(band_names):
+        raise ValueError(
+            f"Science band order {names} does not match the {reference}'s {band_names}"
+        )
+
+
 class Photometry(_ColorSpaceBase):
     """Band photometry with errors, an extinction law, and coordinates.
 

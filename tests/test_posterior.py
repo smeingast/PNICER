@@ -180,6 +180,17 @@ class TestEdgeCases:
         with pytest.raises(ValueError, match="color order"):
             model.posterior(swapped)
 
+    def test_band_names_must_fit_colors(self):
+        with pytest.raises(ValueError, match="band names do not match"):
+            IntrinsicColorModel(
+                np.ones(1),
+                np.zeros((1, 2)),
+                np.eye(2)[None],
+                ("a-b", "b-c"),
+                [1, 1],
+                band_names=("a", "b"),
+            )
+
     def test_degenerate_reddening_unconstrained(self):
         """A source whose only observed color has zero reddening gets NaN."""
         col = Colors(

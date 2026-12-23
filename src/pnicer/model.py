@@ -15,7 +15,7 @@ import warnings
 import numpy as np
 
 from pnicer.completeness import CompletenessModel
-from pnicer.photometry import Photometry, _ColorSpaceBase
+from pnicer.photometry import Photometry, _ColorSpaceBase, check_band_order
 from pnicer.posterior import (
     ExtinctionPosterior,
     adaptive_log_weights,
@@ -61,6 +61,7 @@ class IntrinsicColorModel:
         control_magnitudes: np.ndarray | None = None,
         control_observed: np.ndarray | None = None,
         band_extinction: np.ndarray | None = None,
+        band_names: tuple[str, ...] | None = None,
         fit_info: dict | None = None,
     ) -> None:
         self.weights = np.asarray(weights, dtype=np.float64)
@@ -73,6 +74,12 @@ class IntrinsicColorModel:
         self.control_magnitudes = control_magnitudes
         self.control_observed = control_observed
         self.band_extinction = band_extinction
+        # None for direct color input and for models saved before version 2.2
+        self.band_names = None if band_names is None else tuple(band_names)
+        if self.band_names and len(self.band_names) != self.n_colors + 1:
+            raise ValueError(
+                f"{len(self.band_names)} band names do not match {self.n_colors} colors"
+            )
         self.fit_info = fit_info or {}
 
     @property
@@ -194,10 +201,12 @@ class IntrinsicColorModel:
         control_mags = None
         control_obs = None
         band_ext = None
+        band_names = None
         if isinstance(control, Photometry):
             control_mags = control.magnitudes
             control_obs = control.observed_bands
             band_ext = control.extinction_vector
+            band_names = control.band_names
             if completeness == "fit":
                 try:
                     # Only usable measurements: limits without a valid error
@@ -231,6 +240,7 @@ class IntrinsicColorModel:
             control_magnitudes=control_mags,
             control_observed=control_obs,
             band_extinction=band_ext,
+            band_names=band_names,
             fit_info={
                 "log_likelihood": result.log_likelihood,
                 "bic": result.bic,
@@ -375,6 +385,7 @@ class IntrinsicColorModel:
                 f"Science color space ({science.n_colors}) does not match "
                 f"the model ({self.n_colors})"
             )
+        check_band_order(science, self.band_names, "model")
         if tuple(science.color_names) != self.color_names:
             if set(science.color_names) == set(self.color_names):
                 # Same colors, different order: axes are misaligned and the
@@ -641,6 +652,8 @@ class IntrinsicColorModel:
             payload["control_magnitudes"] = self.control_magnitudes
             payload["control_observed"] = self.control_observed
             payload["band_extinction"] = self.band_extinction
+        if self.band_names is not None:
+            payload["band_names"] = np.array(self.band_names)
         if self.fit_info:
             payload["fit_info"] = np.array(
                 json.dumps(self.fit_info, default=_json_scalar)
@@ -684,6 +697,11 @@ class IntrinsicColorModel:
                 control_magnitudes=data.get("control_magnitudes"),
                 control_observed=data.get("control_observed"),
                 band_extinction=data.get("band_extinction"),
+                band_names=(
+                    tuple(str(n) for n in data["band_names"])
+                    if "band_names" in data
+                    else None
+                ),
                 fit_info=(
                     json.loads(str(data["fit_info"])) if "fit_info" in data else None
                 ),

@@ -20,6 +20,22 @@ class TestOrionPipeline:
         np.testing.assert_allclose(loaded.means, orion_model.means)
         assert loaded.supports_adaptive == orion_model.supports_adaptive
         assert loaded.fit_info == pytest.approx(orion_model.fit_info)
+        assert loaded.band_names == ("J", "H", "Ks")
+
+    def test_files_of_earlier_versions(self, orion_model, orion, tmp_path):
+        """Models saved without the attributes added in 2.2 keep working."""
+        from pnicer import IntrinsicColorModel
+
+        path = str(tmp_path / "model.npz")
+        orion_model.save(path)
+        with np.load(path) as data:
+            old = {k: v for k, v in data.items() if k not in ("band_names",)}
+        np.savez(path, **old)
+        loaded = IntrinsicColorModel.load(path)
+        assert loaded.band_names is None
+        np.testing.assert_array_equal(
+            loaded.posterior(orion).mean(), orion_model.posterior(orion).mean()
+        )
 
     def test_fit_info_with_arrays(self, orion_model, tmp_path):
         import copy

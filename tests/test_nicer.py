@@ -146,6 +146,33 @@ class TestControlBasis:
         with pytest.raises(ValueError, match="color order"):
             science.nicer(swapped)
 
+    @pytest.mark.parametrize("names", [("Ks", "H", "J"), ("H", "J", "Ks")])
+    def test_other_band_order_rejected(self, rng, names):
+        """A - B is not B - A, but only the names of the colors differ."""
+        law = {"J": 2.5, "H": 1.55, "Ks": 1.0}
+        ks = rng.normal(14, 1, 300)
+        mags = {"J": ks + 0.6, "H": ks + 0.2, "Ks": ks}
+        errs = dict.fromkeys(mags, np.full(300, 0.05))
+        science = Photometry(mags, errs, law)
+        control = Photometry({b: mags[b] for b in names}, errs, law)
+        with pytest.raises(ValueError, match="band order"):
+            science.nicer(control)
+        model = control.fit_intrinsic_colors(n_components=1, completeness=None)
+        with pytest.raises(ValueError, match="band order"):
+            science.pnicer(model)
+        with pytest.raises(ValueError, match="band order"):
+            model.posterior_grid(science, np.linspace(0, 1, 3))
+        # Other bands may be the same under another name
+        renamed = {"J": "J2", "H": "H2", "Ks": "K2"}
+        control = Photometry(
+            *({renamed[b]: x[b] for b in mags} for x in (mags, errs, law))
+        )
+        with pytest.warns(UserWarning, match="differ from control"):
+            science.nicer(control)
+        model = control.fit_intrinsic_colors(n_components=1, completeness=None)
+        with pytest.warns(UserWarning, match="differ from model"):
+            science.pnicer(model)
+
     def test_different_names_warn(self, rng):
         jh, hk = rng.normal(0.6, 0.1, 500), rng.normal(0.2, 0.05, 500)
         science = _colors(("J-H", "H-Ks"), (jh, hk))

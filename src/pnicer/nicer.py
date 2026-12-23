@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pnicer.linalg import batched_cholesky, solve_lower, solve_upper
+from pnicer.photometry import check_band_order
 
 if TYPE_CHECKING:
     from pnicer.catalog import ExtinctionCatalog
@@ -118,6 +119,7 @@ def _check_basis(science: _ColorSpaceBase, control: _ColorSpaceBase) -> None:
     """Require the same color axes in the science and control fields."""
     if control.n_colors != science.n_colors:
         raise ValueError("Science and control color spaces differ")
+    check_band_order(science, getattr(control, "band_names", None), "control field")
     if science.color_names != control.color_names:
         if set(science.color_names) == set(control.color_names):
             # Axes are misaligned and the result would be silently wrong
