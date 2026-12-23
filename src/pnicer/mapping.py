@@ -216,21 +216,29 @@ def build_map(
 
 
 def _aggregate_average(ext, var, pixel_idx, n_pixels):
-    """Plain average with 3-sigma clipping (legacy 'average' metric)."""
+    """Plain average with 3-sigma clipping (legacy 'average' metric).
+
+    The variance is that of the mean, sum(var) / n^2 over the averaged
+    sources. Sources without a usable variance are assigned the mean variance
+    of the others in the pixel.
+    """
     finite = np.isfinite(ext)
     num0 = _pixel_counts(finite, pixel_idx, n_pixels)
     mean0 = _pixel_sums(ext, pixel_idx, n_pixels) / np.where(num0, num0, 1)
     std = _pixel_std(ext, pixel_idx, n_pixels)
 
     clipped = _outside(ext, mean0[pixel_idx], 3 * std[pixel_idx])
-    ext, var = ext.copy(), var.copy()
-    ext[clipped], var[clipped] = np.nan, np.nan
+    ext = np.where(clipped, np.nan, ext)
 
     finite = np.isfinite(ext)
     num = _pixel_counts(finite, pixel_idx, n_pixels)
     with np.errstate(divide="ignore", invalid="ignore"):
+        # Only averaged sources contribute their variance
+        has_var = finite & np.isfinite(var) & (var > 0)
+        var = np.where(has_var, var, np.nan)
+        num_var = _pixel_counts(has_var, pixel_idx, n_pixels)
         map_ext = _pixel_sums(ext, pixel_idx, n_pixels) / num
-        map_var = _pixel_sums(var, pixel_idx, n_pixels) / num.astype(float) ** 2
+        map_var = _pixel_sums(var, pixel_idx, n_pixels) / num_var / num
     map_ext[num == 0] = np.nan
     map_rho = np.full(n_pixels, np.nan)
     return map_ext, map_var, num, map_rho

@@ -265,6 +265,22 @@ class TestClippingRoundoff:
         np.testing.assert_allclose(result[0], ext[::n_per_pixel], rtol=1e-12)
 
 
+class TestAverageVariance:
+    def test_invalid_entries(self):
+        """Variances of sources that are not averaged must not enter the map
+        variance, and missing variances must not shrink it."""
+        from pnicer.mapping import _aggregate_average
+
+        nan = np.nan
+        ext = np.array([0.5, nan, 0.4, 0.6, 0.4, 0.6, 0.5])
+        var = np.array([0.1, 0.2, 0.1, nan, 0.1, 0.0, nan])
+        pix = np.array([0, 0, 1, 1, 2, 2, 3])
+        map_ext, map_var, num, _ = _aggregate_average(ext, var, pix, 5)
+        np.testing.assert_allclose(map_ext, [0.5, 0.5, 0.5, 0.5, nan])
+        np.testing.assert_allclose(map_var, [0.1, 0.05, 0.05, nan, nan])
+        np.testing.assert_array_equal(num, [1, 2, 2, 1, 0])
+
+
 class TestFitsRoundTrip:
     def test_save_and_load(self, rng, tmp_path):
         emap = _small_catalog(rng).build_map(bandwidth=6 / 60)
