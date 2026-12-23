@@ -893,10 +893,10 @@ class TestLegacyRegression:
     precision; the tail reflects legacy's missing neighbors in dense pixels.
     """
 
-    def test_nicer_map(self, orion, control, baseline_dir):
+    def test_nicer_map(self, orion, legacy_control, baseline_dir):
         from astropy.io import fits
 
-        emap = orion.nicer(control).build_map(
+        emap = orion.nicer(legacy_control).build_map(
             bandwidth=5 / 60, metric="gaussian", use_fwhm=True
         )
         with fits.open(baseline_dir / "map_nicer_gauss.fits") as hdul:

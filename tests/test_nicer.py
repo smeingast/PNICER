@@ -7,8 +7,8 @@ from pnicer import Colors, Photometry
 
 
 @pytest.fixture(scope="module")
-def nicer_catalog(orion, control):
-    return orion.nicer(control)
+def nicer_catalog(orion, legacy_control):
+    return orion.nicer(legacy_control)
 
 
 class TestNicerRegression:
@@ -40,14 +40,108 @@ class TestNicerRegression:
         assert np.median(diff) < 1e-5
         assert np.percentile(diff, 99) < 0.01
 
-    def test_control_field_self(self, control, baseline_dir):
-        cat = control.nicer(control)
+    def test_control_field_self(self, control, legacy_control, baseline_dir):
+        cat = control.nicer(legacy_control)
         base = np.load(baseline_dir / "nicer_control_self.npz")
         both = np.isfinite(cat.extinction) & np.isfinite(base["extinction"])
         diff = np.abs(cat.extinction[both] - base["extinction"][both])
         assert np.median(diff) < 1e-3
         # Scientific invariant: extinction-free field peaks at ~0
         assert abs(np.nanmedian(cat.extinction)) < 0.05
+
+
+class TestControlMeasurements:
+    """Only valid measurements enter the statistics of the control field."""
+
+    INVALID = (np.nan, 0.0, -0.1, np.inf, 1e9)
+
+    @staticmethod
+    def _statistics(control):
+        from pnicer.nicer import control_field_statistics
+
+        return control_field_statistics(control)
+
+    @staticmethod
+    def _copy(phot, mags):
+        bands = phot.band_names
+        return Photometry(
+            dict(zip(bands, mags.T, strict=True)),
+            dict(zip(bands, phot.magnitude_errors.T, strict=True)),
+            dict(zip(bands, phot.extinction_vector, strict=True)),
+        )
+
+    def test_demo_control_field(self, control):
+        """Same as with the invalid measurements removed beforehand."""
+        valid = control.observed_bands
+        assert (np.isfinite(control.magnitudes) & ~valid).sum() > 6000
+        mags = np.where(valid, control.magnitudes, np.nan)
+        for a, b in zip(
+            self._statistics(control),
+            self._statistics(self._copy(control, mags)),
+            strict=True,
+        ):
+            np.testing.assert_array_equal(a, b)
+
+    @pytest.mark.parametrize("error", INVALID)
+    def test_photometry(self, rng, error):
+        n = 500
+        mags = rng.normal([14.8, 14.2, 14.0], 0.1, (n, 3))
+        errs = np.full((n, 3), 0.05)
+        bands, law = ("J", "H", "Ks"), {"J": 2.5, "H": 1.55, "Ks": 1.0}
+
+        def statistics(mags):
+            return self._statistics(
+                Photometry(
+                    dict(zip(bands, mags.T, strict=True)),
+                    dict(zip(bands, errs.T, strict=True)),
+                    law,
+                )
+            )
+
+        errs[:50, 0] = errs[30:90, 2] = error
+        limits, missing = mags.copy(), mags.copy()
+        limits[:50, 0], limits[30:90, 2] = 25.0, 99.0
+        missing[:50, 0] = missing[30:90, 2] = np.nan
+        for a, b in zip(statistics(limits), statistics(missing), strict=True):
+            np.testing.assert_array_equal(a, b)
+        np.testing.assert_allclose(statistics(limits)[0], [0.6, 0.2], atol=0.03)
+
+    @pytest.mark.parametrize("error", INVALID)
+    def test_colors(self, rng, error):
+        """Each color has its own error."""
+        a, b = rng.normal(0.6, 0.1, 300), rng.normal(0.2, 0.05, 300)
+        errs = np.full(300, 0.05)
+        errs[:40] = error
+        control = Colors(
+            {"a": np.where(errs == 0.05, a, 30.0), "b": b},
+            {"a": errs, "b": np.full(300, 0.05)},
+            {"a": 1.0, "b": 1.0},
+        )
+        color0, cov = self._statistics(control)
+        np.testing.assert_allclose(color0, [a[40:].mean(), b.mean()])
+        np.testing.assert_allclose(cov[0, 0], np.var(a[40:], ddof=1))
+        np.testing.assert_allclose(cov[1, 1], np.var(b, ddof=1))
+
+    @pytest.mark.parametrize("error", [1e9, np.ma.masked])
+    def test_sentinel_magnitude(self, error):
+        """Gave a mean of 33 mag, and an extinction of -32 mag."""
+        errs = np.ma.array([0.1, 0.1, 0.1])
+        errs[2] = error
+        law = {"J": 2.0, "H": 1.0}
+        control = Photometry(
+            {"J": [12.0, 12.0, 111.0], "H": [12.0, 12.0, 12.0]},
+            {"J": errs, "H": [0.1, 0.1, 0.1]},
+            law,
+        )
+        color0, cov = self._statistics(control)
+        assert color0[0] == 0.0 and cov[0, 0] == 0.0
+        science = Photometry({"J": [13.0], "H": [12.0]}, {"J": [0.1], "H": [0.1]}, law)
+        np.testing.assert_allclose(science.nicer(control).extinction, 1.0)
+
+    def test_no_valid_errors(self):
+        control = _colors(("J-H", "H-Ks"), ([0.5, 0.6], [0.1, 0.2]), errors=np.nan)
+        with pytest.raises(ValueError, match="valid errors"):
+            control.nicer(control)
 
 
 class TestNicerBehavior:
@@ -349,9 +443,8 @@ class TestDeconvolvedControl:
         np.testing.assert_allclose(mean, self.MEAN, atol=0.005)
         np.testing.assert_allclose(cov, self.COV, atol=0.0007)
         mean, cov = control_field_statistics(control)
-        assert mean[0] > 0.7  # limits enter the sample statistics
-        clean = self._photometry(rng, 20000)
-        assert control_field_statistics(clean)[1][0, 0] > 2 * self.COV[0, 0]
+        np.testing.assert_allclose(mean, self.MEAN, atol=0.005)
+        assert cov[0, 0] > 2 * self.COV[0, 0]  # contains the errors
 
     @pytest.mark.parametrize(
         "patterns",

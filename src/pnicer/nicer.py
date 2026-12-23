@@ -34,15 +34,20 @@ __all__ = ["control_field_statistics", "deconvolved_control_statistics", "nicer"
 def control_field_statistics(
     control: _ColorSpaceBase,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Mean and covariance of the control-field colors.
+    """Mean and covariance of the observed control-field colors.
 
-    Matches the legacy implementation based on masked-array statistics
-    (`numpy.ma.cov`): each color is centered on the mean of all its own
-    measurements, and the products of two colors are averaged over the sources
-    that have both. Such a covariance need not be positive definite when the
-    colors come from different sources; its eigenvalues are then raised to at
-    least 1e-6 of the largest one, which also changes the variances. Pairs of
-    colors without common sources count as uncorrelated.
+    Only measurements with a valid error are used; the errors themselves do
+    not enter. Each color is centered on the mean of all its own measurements,
+    and the products of two colors are averaged over the sources that have
+    both (`numpy.ma.cov`, as in the legacy implementation). Such a covariance
+    need not be positive definite when the colors come from different sources;
+    its eigenvalues are then raised to at least 1e-6 of the largest one, which
+    also changes the variances. Pairs of colors without common sources count
+    as uncorrelated.
+
+    Versions before 2.2 also used magnitudes and colors without a valid error,
+    for instance detection limits. To reproduce their results, replace all
+    errors of the control field by a valid placeholder such as 1 mag.
 
     Returns
     -------
@@ -51,13 +56,14 @@ def control_field_statistics(
     cov : ndarray, shape (D, D)
         NaN in the rows and columns of these colors.
     """
-    colors = control.raw_colors  # (N, D), NaN = missing value
-    colors[~np.isfinite(colors)] = np.nan
+    colors = control.colors  # (N, D), NaN = missing
     measured = np.isfinite(colors).sum(axis=0) > 1
     color0 = np.full(colors.shape[1], np.nan)
     cov = np.full((colors.shape[1], colors.shape[1]), np.nan)
     if not measured.any():
-        raise ValueError("The control field has no color measurements")
+        raise ValueError(
+            "The control field has no color measurements with valid errors"
+        )
     color0[measured] = np.nanmean(colors[:, measured], axis=0)
     masked = np.ma.masked_invalid(colors[:, measured].T)
     sample = np.atleast_2d(np.ma.filled(np.ma.cov(masked), 0.0))
@@ -83,11 +89,10 @@ def deconvolved_control_statistics(
 
     Maximum-likelihood single Gaussian, deconvolved from the measurement
     errors of each source (extreme deconvolution with one component). Unlike
-    `control_field_statistics`, this uses only measurements with a valid
-    error, removes the noise from the covariance, combines incomplete sources
-    consistently, and always gives a positive definite matrix. The mean
-    weights sources by their total variance, so it differs from the sample
-    mean when color depends on the photometric error.
+    `control_field_statistics`, this removes the noise from the covariance,
+    combines incomplete sources consistently, and always gives a positive
+    definite matrix. The mean weights sources by their total variance, so it
+    differs from the sample mean when color depends on the photometric error.
 
     Returns
     -------

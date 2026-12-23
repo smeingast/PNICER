@@ -193,10 +193,9 @@ class _ColorSpaceBase:
     def raw_colors(self) -> np.ndarray:
         """Color vectors masked by value validity only, shape (N, D).
 
-        Unlike `colors`, entries with missing *errors* are kept. Used for
-        sample statistics of the color distribution (e.g. the NICER control
-        field), where error estimates are not required. Subclasses override
-        this where value and error validity differ.
+        Unlike `colors`, entries with missing *errors* are kept. The
+        estimators do not use them. Subclasses override this where value and
+        error validity differ.
         """
         return self.colors
 
@@ -257,9 +256,9 @@ class _ColorSpaceBase:
         control_method : str
             How the control field defines the intrinsic colors. "sample":
             mean and covariance of the observed colors; the covariance then
-            contains the measurement errors of the control field, and
-            magnitudes with invalid errors are included. "deconvolved":
-            single Gaussian with the errors of each source removed.
+            contains the measurement errors of the control field.
+            "deconvolved": single Gaussian with the errors of each source
+            removed.
 
         Sources that use a color not measured in the control field get no
         estimate (NaN), even if their other colors are measured there. For
