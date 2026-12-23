@@ -780,6 +780,24 @@ class TestClippingRoundoff:
         np.testing.assert_array_equal(result[2], n_per_pixel)
         np.testing.assert_allclose(result[0], ext[::n_per_pixel], rtol=1e-12)
 
+    @pytest.mark.parametrize("value", [1.5, 0.7])
+    def test_many_sources_in_one_pixel(self, value):
+        """The error of the summed weights exceeded any fixed tolerance, and
+        all sources were rejected."""
+        from pnicer.mapping import _clip
+
+        n = 5_000_000
+        clipped = _clip(
+            np.full(n, value),
+            np.full(n, 0.1),
+            np.zeros(n, dtype=np.int64),
+            1,
+            clip="legacy",
+            clip_sigma=3.0,
+            clip_side="both",
+        )
+        assert not clipped.any()
+
 
 class TestAverageVariance:
     def test_invalid_entries(self):

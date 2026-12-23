@@ -103,17 +103,23 @@ def _pixel_counts(mask: np.ndarray, pixel_idx: np.ndarray, n_pixels: int):
     return np.bincount(pixel_idx[mask], minlength=n_pixels)
 
 
-def _pixel_std(values, pixel_idx, n_pixels):
-    """Unweighted standard deviation of the finite `values` per pixel.
+def _pixel_center_std(values, weights, pixel_idx, n_pixels):
+    """Weighted mean and unweighted standard deviation of the finite `values`
+    per pixel.
 
-    Two passes (deviations from the pixel mean): the difference of the raw
-    moments loses all digits when the scatter is small.
+    Both follow from the deviations from the unweighted mean: the raw moments
+    lose their digits when the scatter is small, and the sums over millions
+    of sources in a pixel accumulate roundoff.
     """
     num = _pixel_counts(np.isfinite(values), pixel_idx, n_pixels)
     with np.errstate(divide="ignore", invalid="ignore"):
         mean = _pixel_sums(values, pixel_idx, n_pixels) / num
-        dev2 = (values - mean[pixel_idx]) ** 2
-        return np.sqrt(_pixel_sums(dev2, pixel_idx, n_pixels) / num)
+        dev = values - mean[pixel_idx]
+        std = np.sqrt(_pixel_sums(dev**2, pixel_idx, n_pixels) / num)
+        offset = _pixel_sums(weights * dev, pixel_idx, n_pixels) / _pixel_sums(
+            weights, pixel_idx, n_pixels
+        )
+    return mean + offset, std
 
 
 def _clip(ext, weights, pixel_idx, n_pixels, *, clip, clip_sigma, clip_side):
@@ -124,12 +130,9 @@ def _clip(ext, weights, pixel_idx, n_pixels, *, clip, clip_sigma, clip_side):
     """
     if clip is None:
         return np.zeros(ext.size, dtype=bool)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        center = _pixel_sums(weights * ext, pixel_idx, n_pixels) / _pixel_sums(
-            weights, pixel_idx, n_pixels
-        )
+    center, std = _pixel_center_std(ext, weights, pixel_idx, n_pixels)
     center = center[pixel_idx]
-    limit = clip_sigma * _pixel_std(ext, pixel_idx, n_pixels)[pixel_idx]
+    limit = clip_sigma * std[pixel_idx]
     outside = _outside(ext, center, limit)
     with np.errstate(invalid="ignore"):
         if clip_side == "low":
