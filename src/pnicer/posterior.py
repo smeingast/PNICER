@@ -28,6 +28,15 @@ __all__ = ["ExtinctionPosterior", "PosteriorTerms", "component_terms"]
 
 _LOG_2PI = float(np.log(2.0 * np.pi))
 _CHUNK = 1 << 18
+_MAX_ELEMENTS = 1 << 25  # of temporary arrays with a grid or quadrature axis
+
+
+def source_chunks(n_sources: int, n_per_source: int):
+    """Slices over the sources that bound arrays of `n_per_source` elements
+    for each source to `_MAX_ELEMENTS`. Results do not depend on the size."""
+    size = max(_MAX_ELEMENTS // max(n_per_source, 1), 1)
+    for start in range(0, n_sources, size):
+        yield slice(start, min(start + size, n_sources))
 
 
 @dataclass
@@ -47,7 +56,7 @@ class PosteriorTerms:
     c_quad: np.ndarray  # (N, K)
     pattern_dim: np.ndarray  # (N,)
 
-    def subset(self, indices: np.ndarray) -> PosteriorTerms:
+    def subset(self, indices: np.ndarray | slice) -> PosteriorTerms:
         """Terms of a subset of sources."""
         return PosteriorTerms(
             a_mean=self.a_mean[indices],
@@ -78,6 +87,18 @@ class PosteriorTerms:
         ``grid_weights=True`` it must be (G, K): extinction-dependent
         weights inside the likelihood.
         """
+        n_sources, n_components = self.a_mean.shape
+        if grid_weights and log_weights.shape != (a_grid.size, n_components):
+            raise ValueError("grid_weights expects shape (G, K)")
+        per_source = not grid_weights and np.ndim(log_weights) == 2
+        log_pdf = np.empty((n_sources, a_grid.size))
+        for sl in source_chunks(n_sources, n_components * a_grid.size):
+            log_pdf[sl] = self.subset(sl)._log_pdf_grid(
+                a_grid, log_weights[sl] if per_source else log_weights, grid_weights
+            )
+        return log_pdf
+
+    def _log_pdf_grid(self, a_grid, log_weights, grid_weights):
         # (N, K, G) quadratic term
         dev = a_grid[None, None, :] - self.a_mean[..., None]
         log_kernel = (
@@ -86,8 +107,6 @@ class PosteriorTerms:
             - 0.5 * dev**2 / self.a_var[..., None]
         )
         if grid_weights:
-            if log_weights.shape != (a_grid.size, self.a_mean.shape[1]):
-                raise ValueError("grid_weights expects shape (G, K)")
             log_kernel = log_kernel + log_weights.T[None, :, :]
         else:
             weights = np.atleast_2d(log_weights)
@@ -243,14 +262,18 @@ class ExtinctionPosterior:
     def pdf(self, a_values: np.ndarray) -> np.ndarray:
         """Posterior densities evaluated at `a_values`, shape (N, G)."""
         a_values = np.asarray(a_values, dtype=np.float64)
-        dev = a_values[None, None, :] - self.means[..., None]
-        log_norm = -0.5 * (_LOG_2PI + np.log(self.variances))
-        log_pdf = (
-            self.log_weights[..., None]
-            + log_norm[..., None]
-            - 0.5 * dev**2 / self.variances[..., None]
-        )
-        return np.exp(logsumexp(log_pdf, axis=1))
+        pdf = np.empty((self.n_sources, a_values.size))
+        for sl in source_chunks(self.n_sources, self.n_components * a_values.size):
+            means, variances = self.means[sl], self.variances[sl]
+            dev = a_values[None, None, :] - means[..., None]
+            log_norm = -0.5 * (_LOG_2PI + np.log(variances))
+            log_pdf = (
+                self.log_weights[sl][..., None]
+                + log_norm[..., None]
+                - 0.5 * dev**2 / variances[..., None]
+            )
+            pdf[sl] = np.exp(logsumexp(log_pdf, axis=1))
+        return pdf
 
     def discretize(self) -> ExtinctionCatalog:
         """Collapse the posteriors to point estimates with variances."""
@@ -334,9 +357,10 @@ def exact_adaptive_posterior(
         w_nodes = np.interp(
             nodes[:, j, :], a_table, weight_table[:, j]
         )  # clips to table edges
-        m0[:, j] = w_nodes @ quad_w
-        m1[:, j] = (w_nodes * nodes[:, j, :]) @ quad_w
-        m2[:, j] = (w_nodes * nodes[:, j, :] ** 2) @ quad_w
+        # einsum: the last digits of BLAS products depend on the array size
+        m0[:, j] = np.einsum("nq,q->n", w_nodes, quad_w)
+        m1[:, j] = np.einsum("nq,q->n", w_nodes * nodes[:, j, :], quad_w)
+        m2[:, j] = np.einsum("nq,q->n", w_nodes * nodes[:, j, :] ** 2, quad_w)
 
     with np.errstate(divide="ignore", invalid="ignore"):
         new_mean = m1 / m0
@@ -401,7 +425,7 @@ def adaptive_log_weights(
             )
         prob = np.exp(log_pdf)
         # Effective weights: expectation of w_k(A) under the posterior
-        eff = prob @ weights_at_extinction  # (N, K)
+        eff = np.einsum("ng,gk->nk", prob, weights_at_extinction)
         log_w = np.log(eff + 1e-300)
         log_w -= logsumexp(log_w, axis=1, keepdims=True)
 

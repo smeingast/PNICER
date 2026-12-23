@@ -255,6 +255,58 @@ class TestExactVsGrid:
         assert np.percentile(diff, 95) < 0.05
 
 
+class TestChunking:
+    """Bounded memory: results are identical for any chunk size."""
+
+    def test_chunk_size_invariance(self, population_model, monkeypatch):
+        from pnicer import posterior
+
+        model, rng = population_model
+        science, _ = _draw_population(rng, 3000, extinction=1.0)
+        a_grid = np.arange(-1.0, 5.0, 0.1)
+
+        def evaluate():
+            exact = model.posterior(science, adaptive=True)
+            iterative = model.posterior(
+                science, adaptive=True, adaptive_method="iterative"
+            )
+            return (
+                *(exact.means, exact.variances, exact.log_weights, exact.log_evidence),
+                iterative.log_weights,
+                exact.pdf(a_grid),
+                model.posterior_grid(science, a_grid, adaptive=True),
+                model.posterior_grid(science, a_grid),
+            )
+
+        reference = evaluate()
+        for max_elements in (1, 100_000):
+            monkeypatch.setattr(posterior, "_MAX_ELEMENTS", max_elements)
+            for chunked, full in zip(evaluate(), reference, strict=True):
+                np.testing.assert_array_equal(chunked, full)
+
+    def test_quadrature_memory(self, population_model, monkeypatch):
+        """The quadrature nodes of all sources are never held at once: 600 MB
+        peak for this case, of which 340 MB are the population weights;
+        1170 MB in version 2.1."""
+        import tracemalloc
+
+        from pnicer import posterior
+
+        model, _ = population_model
+        n = 1_000_000
+        science = Photometry(
+            magnitudes={b: np.full(n, 14.0) for b in BAND_NAMES},
+            errors={b: np.full(n, 0.05) for b in BAND_NAMES},
+            extinction=EXTINCTION,
+        )
+        monkeypatch.setattr(posterior, "_MAX_ELEMENTS", 1 << 20, raising=False)
+        tracemalloc.start()
+        model.posterior(science, adaptive=True)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert peak < 800e6
+
+
 class TestPnicerEntryPoint:
     def test_completeness_forwarded(self):
         """science.pnicer(control, completeness=...) must reach the fit."""

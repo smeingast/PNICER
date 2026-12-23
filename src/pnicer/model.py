@@ -22,6 +22,7 @@ from pnicer.posterior import (
     build_posterior,
     component_terms,
     exact_adaptive_posterior,
+    source_chunks,
 )
 from pnicer.xd import XDResult, fit_xd
 
@@ -492,18 +493,23 @@ class IntrinsicColorModel:
                 variances = np.full(shape, np.nan)
                 log_weights = np.full(shape, np.nan)
                 log_evidence = np.full(shape[0], np.nan)
-                for bands, idx in patterns:
-                    part = exact_adaptive_posterior(
-                        terms.subset(idx),
-                        weight_table=self._pattern_weights(a_table, floor, bands),
-                        a_table=a_table,
-                        coordinates=None,
-                        extinction_vector=None,
-                    )
-                    means[idx] = part.means
-                    variances[idx] = part.variances
-                    log_weights[idx] = part.log_weights
-                    log_evidence[idx] = part.log_evidence
+                n_quad = 15
+                for bands, indices in patterns:
+                    weight_table = self._pattern_weights(a_table, floor, bands)
+                    for sl in source_chunks(indices.size, shape[1] * n_quad):
+                        idx = indices[sl]
+                        part = exact_adaptive_posterior(
+                            terms.subset(idx),
+                            weight_table=weight_table,
+                            a_table=a_table,
+                            coordinates=None,
+                            extinction_vector=None,
+                            n_quad=n_quad,
+                        )
+                        means[idx] = part.means
+                        variances[idx] = part.variances
+                        log_weights[idx] = part.log_weights
+                        log_evidence[idx] = part.log_evidence
                 return ExtinctionPosterior(
                     means=means,
                     variances=variances,
@@ -517,14 +523,17 @@ class IntrinsicColorModel:
                 a_grid = np.arange(-1.0, 5.25, 0.25)
             a_grid = np.asarray(a_grid, dtype=np.float64)
             log_w = np.full(terms.a_mean.shape, np.nan)
-            for bands, idx in patterns:
-                log_w[idx] = adaptive_log_weights(
-                    terms.subset(idx),
-                    base_log_w,
-                    self._pattern_weights(a_grid, floor, bands),
-                    a_grid,
-                    n_iter=n_iter,
-                )
+            for bands, indices in patterns:
+                weight_table = self._pattern_weights(a_grid, floor, bands)
+                for sl in source_chunks(indices.size, log_w.shape[1] * a_grid.size):
+                    idx = indices[sl]
+                    log_w[idx] = adaptive_log_weights(
+                        terms.subset(idx),
+                        base_log_w,
+                        weight_table,
+                        a_grid,
+                        n_iter=n_iter,
+                    )
         else:
             log_w = base_log_w
 
