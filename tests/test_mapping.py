@@ -751,11 +751,25 @@ class TestClippingOptions:
             ({"clip_sigma": 0.0}, "clip_sigma must be"),
             ({"clip_sigma": np.nan}, "clip_sigma must be"),
             ({"clip_sigma": np.inf}, "clip_sigma must be"),
+            ({"clip_sigma": None}, "clip_sigma must be"),
+            ({"clip_side": None}, "clip_side must be"),
         ],
     )
     def test_invalid_options(self, rng, options, match):
         with pytest.raises(ValueError, match=match):
             _small_catalog(rng, n=20).build_map(bandwidth=0.1, **options)
+
+    @pytest.mark.parametrize("inactive", [{"clip": None}, {"metric": "median"}])
+    @pytest.mark.parametrize("values", [(None, None), (0, "x"), (np.nan, "both")])
+    def test_unused_options(self, rng, inactive, values):
+        """The threshold and the side only matter if there is clipping."""
+        catalog = _small_catalog(rng, n=20)
+        sigma, side = values
+        emap = catalog.build_map(0.1, clip_sigma=sigma, clip_side=side, **inactive)
+        np.testing.assert_array_equal(
+            emap.map_ext, catalog.build_map(0.1, **inactive).map_ext
+        )
+        assert "CLIPSIG" not in emap.prime_header
 
 
 class TestClippingRoundoff:

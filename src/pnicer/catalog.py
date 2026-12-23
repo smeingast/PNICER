@@ -119,10 +119,10 @@ class ExtinctionCatalog:
             `clip_sigma` times the unweighted standard deviation. A single
             precise foreground star can then reject all background stars,
             and the rare stars seen through dense substructure are lost.
-            None: no clipping. The median metric does not clip and ignores
-            this and the following two options.
+            None: no clipping. The median metric never clips.
         clip_sigma : float
-            Clipping threshold.
+            Clipping threshold, finite and positive. Not used, and not
+            checked, without clipping; the same applies to `clip_side`.
         clip_side : str
             Reject outliers on "both" sides, or only at "low" or "high"
             extinction. The NICEST correction relies on the rare

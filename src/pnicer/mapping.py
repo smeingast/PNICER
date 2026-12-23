@@ -208,10 +208,16 @@ def build_map(
         raise ValueError(f"NICEST is not implemented for the {metric} metric")
     if clip not in ("legacy", None):
         raise ValueError("clip must be 'legacy' or None")
-    if not (np.isfinite(clip_sigma) and clip_sigma > 0):
-        raise ValueError("clip_sigma must be finite and positive")
-    if clip_side not in ("both", "low", "high"):
-        raise ValueError("clip_side must be 'both', 'low', or 'high'")
+    clipped = clip is not None and metric != "median"
+    if clipped:
+        try:
+            valid = np.isfinite(clip_sigma) and clip_sigma > 0
+        except TypeError:
+            valid = False
+        if not valid:
+            raise ValueError("clip_sigma must be finite and positive")
+        if clip_side not in ("both", "low", "high"):
+            raise ValueError("clip_side must be 'both', 'low', or 'high'")
     clipping = {"clip": clip, "clip_sigma": clip_sigma, "clip_side": clip_side}
     if catalog.coordinates is None:
         raise ValueError("Map building requires source coordinates")
@@ -251,7 +257,6 @@ def build_map(
         prime_header["NICALPHA"] = (alpha, "NICEST number-count slope")
         prime_header["NICK"] = (nicest_k, "NICEST extinction coefficient")
 
-    clipped = clip is not None and metric != "median"
     prime_header["CLIP"] = (clip if clipped else "none", "Outlier clipping method")
     if clipped:
         prime_header["CLIPSIG"] = (clip_sigma, "Clipping threshold (sigma)")
