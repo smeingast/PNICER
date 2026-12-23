@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from itertools import pairwise
 
 import numpy as np
 from scipy.special import logsumexp
@@ -63,6 +64,19 @@ def _json_scalar(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
+def _projections_from_mask(observed: np.ndarray) -> np.ndarray | None:
+    """`control_projections` for the observed bands of a control field."""
+    patterns = np.unique(np.asarray(observed, dtype=bool), axis=0)
+    bands = [str(i) for i in range(patterns.shape[1])]
+    one_source_each = Photometry(
+        dict(zip(bands, np.where(patterns, 0.0, np.nan).T, strict=True)),
+        dict.fromkeys(bands, np.ones(len(patterns))),
+        dict.fromkeys(bands, 1.0),
+    )
+    groups = one_source_each.pattern_groups()
+    return stack_projections(groups) if groups else None
+
+
 class IntrinsicColorModel:
     """Gaussian mixture model of intrinsic colors, fitted by extreme
     deconvolution.
@@ -72,8 +86,8 @@ class IntrinsicColorModel:
 
     `control_projections` are the projections of the detection patterns in the
     control field, zero-padded to shape (n, D, D). The mixture describes only
-    the combinations of colors they cover. Without them (None, also for models
-    saved before version 2.2), this is not checked.
+    the combinations of colors they cover. Without them (None), this is not
+    checked. See `load` for models saved before version 2.2.
     """
 
     def __init__(
@@ -103,7 +117,7 @@ class IntrinsicColorModel:
         self.control_magnitudes = control_magnitudes
         self.control_observed = control_observed
         self.band_extinction = band_extinction
-        # None for direct color input and for models saved before version 2.2
+        # None for direct color input and if `load` could not recover them
         self.band_names = None if band_names is None else tuple(band_names)
         if self.band_names and len(self.band_names) != self.n_colors + 1:
             raise ValueError(
@@ -740,7 +754,18 @@ class IntrinsicColorModel:
 
     @classmethod
     def load(cls, path: str) -> IntrinsicColorModel:
-        """Load a model saved with `save`."""
+        """Load a model saved with `save`.
+
+        Files written before version 2.2 contain neither the band names nor
+        the detection patterns of the control field that `posterior` checks.
+        They are recovered from the names of the completeness functions and
+        from the detections of the control sources, if the file has them. A
+        warning tells which checks remain impossible.
+
+        Such a model may still rest on measurements that count as missing
+        since version 2.2 (errors above 1000 mag, masked entries), which can
+        only be changed by fitting it again.
+        """
         from pnicer.completeness import BandCompleteness
 
         with np.load(path, allow_pickle=False) as data:
@@ -759,23 +784,51 @@ class IntrinsicColorModel:
                     band_names=tuple(str(n) for n in data["completeness_bands"]),
                     bands=bands,
                 )
+            color_names = tuple(str(n) for n in data["color_names"])
+            observed = data.get("control_observed")
+            projections = data.get("control_projections")
+            band_names = None
+            if "band_names" in data:
+                band_names = tuple(str(n) for n in data["band_names"])
+            earlier = projections is None or (
+                observed is not None and band_names is None
+            )
+            if earlier:
+                if projections is None and observed is not None:
+                    projections = _projections_from_mask(observed)
+                if band_names is None and completeness is not None:
+                    names = completeness.band_names
+                    if color_names == tuple(f"{a}-{b}" for a, b in pairwise(names)):
+                        band_names = names
+                unknown = [
+                    label
+                    for label, value in (
+                        ("the coverage of the band combinations", projections),
+                        ("the order of the bands", band_names),
+                    )
+                    if value is None
+                ]
+                if unknown:
+                    warnings.warn(
+                        "This model was saved before version 2.2 and lacks the "
+                        f"information to check {' and '.join(unknown)} of science "
+                        "data. Fit it again to enable all checks",
+                        UserWarning,
+                        stacklevel=2,
+                    )
             return cls(
                 weights=data["weights"],
                 means=data["means"],
                 covariances=data["covariances"],
-                color_names=tuple(str(n) for n in data["color_names"]),
+                color_names=color_names,
                 reddening_vector=data["reddening_vector"],
                 responsibilities=data.get("responsibilities"),
                 completeness=completeness,
                 control_magnitudes=data.get("control_magnitudes"),
-                control_observed=data.get("control_observed"),
+                control_observed=observed,
                 band_extinction=data.get("band_extinction"),
-                band_names=(
-                    tuple(str(n) for n in data["band_names"])
-                    if "band_names" in data
-                    else None
-                ),
-                control_projections=data.get("control_projections"),
+                band_names=band_names,
+                control_projections=projections,
                 fit_info=(
                     json.loads(str(data["fit_info"])) if "fit_info" in data else None
                 ),

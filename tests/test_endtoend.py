@@ -1,7 +1,13 @@
 """End-to-end pipeline tests on the bundled Orion A data."""
 
+import warnings
+from pathlib import Path
+from typing import ClassVar
+
 import numpy as np
 import pytest
+
+from pnicer import Colors, IntrinsicColorModel, Photometry
 
 
 @pytest.fixture(scope="module")
@@ -11,8 +17,6 @@ def orion_model(control):
 
 class TestOrionPipeline:
     def test_model_persistence(self, orion_model, tmp_path):
-        from pnicer import IntrinsicColorModel
-
         path = str(tmp_path / "model.npz")
         orion_model.save(path)
         loaded = IntrinsicColorModel.load(path)
@@ -26,25 +30,26 @@ class TestOrionPipeline:
         )
 
     def test_files_of_earlier_versions(self, orion_model, orion, tmp_path):
-        """Models saved without the attributes added in 2.2 keep working."""
-        from pnicer import IntrinsicColorModel
-
+        """The attributes added in 2.2 are recovered from the older ones."""
         path = str(tmp_path / "model.npz")
         orion_model.save(path)
         with np.load(path) as data:
             new = ("band_names", "control_projections")
             old = {k: v for k, v in data.items() if k not in new}
         np.savez(path, **old)
-        loaded = IntrinsicColorModel.load(path)
-        assert loaded.band_names is None and loaded.control_projections is None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            loaded = IntrinsicColorModel.load(path)
+        assert loaded.band_names == orion_model.band_names
+        np.testing.assert_array_equal(
+            loaded.control_projections, orion_model.control_projections
+        )
         np.testing.assert_array_equal(
             loaded.posterior(orion).mean(), orion_model.posterior(orion).mean()
         )
 
     def test_fit_info_with_arrays(self, orion_model, tmp_path):
         import copy
-
-        from pnicer import IntrinsicColorModel
 
         model = copy.copy(orion_model)
         model.fit_info = {**orion_model.fit_info, "bic_scan": np.array([1.0, 2.0])}
@@ -97,7 +102,6 @@ class TestOrionPipeline:
     def test_all_patterns_covered(self, orion_model, orion, control):
         """The check of the detection patterns changes nothing here."""
         import copy
-        import warnings
 
         unchecked = copy.copy(orion_model)
         unchecked.control_projections = None
@@ -118,12 +122,92 @@ class TestOrionPipeline:
         emap.save(str(tmp_path / "orion.fits"))
 
 
+class TestModelsOfVersion21:
+    """Files written by pnicer 2.1.0, which did not store the band names and
+    detection patterns. The control sources have either J and H or H and Ks."""
+
+    DATA = Path(__file__).parent / "data"
+    LAW: ClassVar = {"J": 2.5, "H": 1.55, "Ks": 1.0}
+    STAR: ClassVar = {"J": 16.3, "H": 14.75, "Ks": 14.0}
+
+    def _star(self, bands=("J", "H", "Ks"), observed=("J", "H", "Ks")):
+        return Photometry(
+            {b: [self.STAR[b] if b in observed else np.nan] for b in bands},
+            {b: [0.03] for b in bands},
+            self.LAW,
+        )
+
+    def _check(self, model):
+        """Disjoint bands gave 1 mag, the reversed order another value."""
+        for adaptive in (False, True):
+            with pytest.warns(RuntimeWarning, match=r"\(J, H, Ks\): 1"):
+                posterior = model.posterior(self._star(), adaptive=adaptive)
+            assert np.isnan(posterior.mean()).all()
+            pair = model.posterior(self._star(observed=("J", "H")), adaptive=adaptive)
+            assert abs(pair.mean()[0] - 1.0) < 0.05
+        with pytest.raises(ValueError, match="band order"):
+            model.posterior(self._star(bands=("Ks", "H", "J")))
+
+    def test_recovered(self, tmp_path):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model = IntrinsicColorModel.load(self.DATA / "model_2.1_bands.npz")
+            assert model.band_names == ("J", "H", "Ks")
+            model.save(tmp_path / "model.npz")
+            again = IntrinsicColorModel.load(tmp_path / "model.npz")
+        self._check(model)
+        self._check(again)
+
+    def test_direct_colors(self, tmp_path):
+        """Nothing to recover: one warning, and estimates as before."""
+        path = self.DATA / "model_2.1_colors.npz"
+        for _ in range(2):
+            with pytest.warns(UserWarning, match=r"coverage .* order") as caught:
+                model = IntrinsicColorModel.load(path)
+            assert len(caught) == 1
+            assert abs(model.posterior(self._star()).mean()[0] - 1.0) < 0.05
+            path = tmp_path / "model.npz"
+            model.save(path)
+
+    @pytest.mark.parametrize("names", [None, ("J", "H", "K")])
+    def test_unknown_band_names(self, tmp_path, names):
+        """Without matching completeness functions, only the coverage."""
+        with np.load(self.DATA / "model_2.1_bands.npz") as data:
+            content = dict(data)
+        if names is None:
+            del content["completeness_bands"], content["completeness_params"]
+        else:
+            content["completeness_bands"] = np.array(names)
+        path = tmp_path / "model.npz"
+        np.savez(path, **content)
+        for _ in range(2):
+            with pytest.warns(UserWarning, match="saved before version 2.2") as caught:
+                model = IntrinsicColorModel.load(path)
+            message = str(caught[0].message)
+            assert "order" in message and "coverage" not in message
+            assert model.band_names is None
+            with pytest.warns(RuntimeWarning, match=r"\(J, H, Ks\): 1"):
+                assert np.isnan(model.posterior(self._star()).mean()).all()
+            path = tmp_path / "again.npz"
+            model.save(path)
+
+    def test_current_files_do_not_warn(self, rng, tmp_path):
+        colors = Colors(
+            {"J-H": rng.normal(0.6, 0.1, 100)},
+            {"J-H": np.full(100, 0.05)},
+            {"J-H": 0.95},
+        )
+        path = tmp_path / "model.npz"
+        colors.fit_intrinsic_colors(n_components=1).save(path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            IntrinsicColorModel.load(path)
+
+
 class TestPerformance:
     def test_million_source_inference(self, orion_model, rng):
         """De-reddening 10^6 sources stays within seconds (2017 ethos)."""
         import time
-
-        from pnicer import Photometry
 
         n = 1_000_000
         mags = {
