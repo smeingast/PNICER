@@ -142,9 +142,11 @@ class ExtinctionCatalog:
         extinction. The variance of an "average" pixel is NaN if any of the
         averaged sources has a non-finite or negative variance. The variance
         of a "median" pixel is the large-sample value for independent sources
-        with Gaussian scatter, estimated from their median absolute deviation:
-        about 1.7 times too large for two sources, accurate to about 10
-        percent from five, and NaN for one.
+        with Gaussian scatter, estimated from their median absolute deviation.
+        Averaged over many pixels, it is about 1.7 times too large for two
+        sources and accurate to about 10 percent from five; the value of a
+        single pixel with few sources is very uncertain. It is NaN for one
+        source.
 
         Returns
         -------

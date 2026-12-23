@@ -389,9 +389,10 @@ def _aggregate_median(ext, var, pixel_idx, n_pixels):
 
     The variance is the large-sample value for a Gaussian parent,
     (pi / 2) (1.4826 MAD)^2 / n, with MAD the median absolute deviation, and
-    assumes independent sources. For two sources it is on average about 1.7
-    times too large, from five sources on accurate to about 10 percent. It is
-    undefined for a single source.
+    assumes independent sources. Averaged over many pixels, it is about 1.7
+    times too large for two sources and accurate to about 10 percent from five
+    sources on; single pixels scatter much more. It is undefined for a single
+    source.
     """
     map_ext = np.full(n_pixels, np.nan)
     map_var = np.full(n_pixels, np.nan)
