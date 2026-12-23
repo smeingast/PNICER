@@ -125,6 +125,12 @@ class TestNicerBehavior:
         np.testing.assert_allclose(diag.extinction, full.extinction)
         np.testing.assert_allclose(diag.variance, full.variance)
 
+    @pytest.mark.parametrize("shape", [(), (1,), (1, 1), (3,), (2, 1), (2, 2, 1)])
+    def test_color0_cov_shape(self, shape):
+        col = _colors(("J-H", "H-Ks"), ([1.0], [0.5]))
+        with pytest.raises(ValueError, match="color0_cov must have shape"):
+            col.nicer(color0=np.array([0.4, 0.2]), color0_cov=np.full(shape, 0.01))
+
 
 def _colors(names, values, errors=0.05):
     values = [np.asarray(v, dtype=float) for v in values]
@@ -183,6 +189,23 @@ class TestControlBasis:
 
 class TestSparseControl:
     """Control fields whose colors come from different sources."""
+
+    def test_statistics_definition(self):
+        """Marginal means, products over the common sources, also with
+        infinite values."""
+        from pnicer.nicer import control_field_statistics
+
+        a = np.array([0.0, 2.0, 10.0, np.nan, np.inf])
+        b = np.array([0.0, 2.0, np.nan, 10.0, 3.0])
+        color0, cov = control_field_statistics(_colors(("a", "b"), (a, b)))
+        mean_a, mean_b = np.mean([0, 2, 10]), np.mean([0, 2, 10, 3])
+        np.testing.assert_allclose(color0, [mean_a, mean_b])
+        cross = (0 - mean_a) * (0 - mean_b) + (2 - mean_a) * (2 - mean_b)
+        expected = [
+            [np.var([0, 2, 10], ddof=1), cross / (2 - 1)],
+            [cross / (2 - 1), np.var([0, 2, 10, 3], ddof=1)],
+        ]
+        np.testing.assert_allclose(cov, expected)
 
     @pytest.mark.parametrize("control_method", ["sample", "deconvolved"])
     def test_unmeasured_color(self, rng, control_method):

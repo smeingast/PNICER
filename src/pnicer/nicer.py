@@ -30,11 +30,13 @@ def control_field_statistics(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Mean and covariance of the control-field colors.
 
-    Uses all pairwise-complete observations (matching the legacy
-    implementation based on masked-array statistics). Such a covariance need
-    not be positive definite when the colors come from different sources; it
-    is then replaced by the nearest one that is. Pairs of colors without
-    common sources count as uncorrelated.
+    Matches the legacy implementation based on masked-array statistics
+    (`numpy.ma.cov`): each color is centered on the mean of all its own
+    measurements, and the products of two colors are averaged over the sources
+    that have both. Such a covariance need not be positive definite when the
+    colors come from different sources; its eigenvalues are then raised to at
+    least 1e-6 of the largest one, which also changes the variances. Pairs of
+    colors without common sources count as uncorrelated.
 
     Returns
     -------
@@ -44,6 +46,7 @@ def control_field_statistics(
         NaN in the rows and columns of these colors.
     """
     colors = control.raw_colors  # (N, D), NaN = missing value
+    colors[~np.isfinite(colors)] = np.nan
     measured = np.isfinite(colors).sum(axis=0) > 1
     color0 = np.full(colors.shape[1], np.nan)
     cov = np.full((colors.shape[1], colors.shape[1]), np.nan)
@@ -58,7 +61,7 @@ def control_field_statistics(
     if eigval[0] < -1e-12 * abs(eigval[-1]):
         warnings.warn(
             "The pairwise control-field covariance is not positive definite; "
-            "using the nearest positive definite matrix",
+            "raising its smallest eigenvalues",
             RuntimeWarning,
             stacklevel=3,
         )
@@ -155,14 +158,17 @@ def nicer(
     color0 : ndarray, optional
         Intrinsic colors, shape (D,); alternative to a control field.
     color0_cov : ndarray, optional
-        Intrinsic color covariance, shape (D, D) or (D,) diagonal; zero if
-        omitted.
+        Intrinsic color covariance, shape (D, D), or variances, shape (D,);
+        zero if omitted.
     min_dim : int
         Minimum number of observed colors required per source.
     control_method : str
         Intrinsic colors from the control field: "sample" (see
         `control_field_statistics`) or "deconvolved" (see
         `deconvolved_control_statistics`).
+
+    Sources that use a color without control statistics get no estimate
+    (NaN), even if their other colors have them.
 
     Returns
     -------
@@ -189,6 +195,10 @@ def nicer(
             intrinsic_cov = np.zeros((ndim, ndim))
         else:
             intrinsic_cov = np.asarray(color0_cov, dtype=np.float64)
+            if intrinsic_cov.shape not in ((ndim,), (ndim, ndim)):
+                raise ValueError(
+                    f"color0_cov must have shape ({ndim},) or ({ndim}, {ndim})"
+                )
             if intrinsic_cov.ndim == 1:
                 # 1-d input holds diagonal *variances* (documented semantics)
                 intrinsic_cov = np.diag(intrinsic_cov)

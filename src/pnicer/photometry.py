@@ -210,6 +210,9 @@ class _ColorSpaceBase:
             magnitudes with invalid errors are included. "deconvolved":
             single Gaussian with the errors of each source removed.
 
+        Sources that use a color not measured in the control field get no
+        estimate (NaN), even if their other colors are measured there.
+
         Returns
         -------
         ExtinctionCatalog
