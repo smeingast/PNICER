@@ -218,6 +218,24 @@ class TestNicestOptions:
         assert emap.prime_header["NICK"] == 1.55
 
 
+class TestMaskedCatalog:
+    @pytest.mark.parametrize("masked", ["extinction", "variance"])
+    def test_masked_entries_are_missing(self, masked):
+        """The values underneath the mask entered the map."""
+        from astropy.table import MaskedColumn
+
+        values = {"extinction": [1.0, 100.0], "variance": [0.1, 0.1]}
+        coords = SkyCoord([10.0, 10.0], [0.0, 0.0], unit="deg")
+        for container in (np.ma.MaskedArray, MaskedColumn):
+            data = dict(values)
+            data[masked] = container(values[masked], mask=[False, True])
+            catalog = ExtinctionCatalog(**data, coordinates=coords)
+            assert np.isnan(getattr(catalog, masked)[1])
+            emap = catalog.build_map(bandwidth=0.1)
+            np.testing.assert_allclose(np.nanmax(emap.map_ext), 1.0)
+            assert emap.map_num.max() == 1
+
+
 class TestDensityPlane:
     @pytest.mark.parametrize("nicest", [False, True])
     def test_sources_without_estimate_excluded(self, rng, nicest):

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from astropy.coordinates import SkyCoord
 
+from pnicer.photometry import _fill_masked
+
 if TYPE_CHECKING:
     from astropy.io import fits
     from astropy.units import Quantity
@@ -26,6 +28,7 @@ class ExtinctionCatalog:
     ----------
     extinction : ndarray, shape (N,)
         Extinction per source (in units of A_ref); NaN where no estimate.
+        Masked entries, here and in `variance`, become NaN.
     variance : ndarray, shape (N,)
         Variance of the estimate.
     coordinates : SkyCoord, optional
@@ -42,8 +45,8 @@ class ExtinctionCatalog:
         coordinates: SkyCoord | None = None,
         extinction_vector: np.ndarray | None = None,
     ) -> None:
-        self.extinction = np.asarray(extinction, dtype=np.float64)
-        self.variance = np.asarray(variance, dtype=np.float64)
+        self.extinction = np.asarray(_fill_masked(extinction), dtype=np.float64)
+        self.variance = np.asarray(_fill_masked(variance), dtype=np.float64)
         if self.extinction.shape != self.variance.shape:
             raise ValueError("Extinction and variance shapes differ")
         if coordinates is not None and len(coordinates) != self.extinction.size:
