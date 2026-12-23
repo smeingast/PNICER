@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
@@ -461,15 +462,30 @@ class IntrinsicColorModel:
                 stacklevel=3,
             )
 
-    @staticmethod
-    def _check_science_completeness(science_completeness, adaptive: bool) -> None:
-        # Its bands are compared in `CompletenessModel.survival`
+    def _check_science_completeness(
+        self, science: _ColorSpaceBase, science_completeness, adaptive: bool
+    ) -> CompletenessModel | None:
+        """Completeness of the science field with the band names of the model.
+
+        Its bands must be those of the science field, which may have other
+        names than the bands of the control field at the same positions.
+        """
         if science_completeness is None:
-            return
+            return None
         if not adaptive:
             raise ValueError("science_completeness requires adaptive=True")
         if not isinstance(science_completeness, CompletenessModel):
             raise ValueError("science_completeness must be a CompletenessModel")
+        if self.completeness is None:
+            return science_completeness  # not used without a control model
+        control_bands = self.completeness.band_names
+        bands = getattr(science, "band_names", control_bands)
+        if science_completeness.band_names != bands:
+            raise ValueError(
+                f"Science completeness bands {science_completeness.band_names} do "
+                f"not match the science field's {bands}"
+            )
+        return replace(science_completeness, band_names=control_bands)
 
     def _science_terms(self, science: _ColorSpaceBase, min_dim: int):
         """Posterior terms; NaN for sources the control field does not cover."""
@@ -574,17 +590,20 @@ class IntrinsicColorModel:
             detection pattern (see `weights_at_extinction`). False reproduces
             pnicer 2.0.0, where all sources share one weight table.
         science_completeness : CompletenessModel, optional
-            Completeness of the science field for the adaptive correction. By
-            default the control-field completeness of the model is used for
-            both, which is only valid for equal depth. For a science field of
-            varying depth, evaluate regions of equal depth separately.
+            Completeness of the science field for the adaptive correction,
+            with the bands of `science`. By default the control-field
+            completeness of the model is used for both, which is only valid
+            for equal depth. For a science field of varying depth, evaluate
+            regions of equal depth separately.
 
         Returns
         -------
         ExtinctionPosterior
         """
         self._check_science(science)
-        self._check_science_completeness(science_completeness, adaptive)
+        science_completeness = self._check_science_completeness(
+            science, science_completeness, adaptive
+        )
         if a_grid is not None and adaptive:
             a_grid = _adaptive_grid(a_grid)
         terms = self._science_terms(science, min_dim)
@@ -685,7 +704,9 @@ class IntrinsicColorModel:
         must then be strictly increasing.
         """
         self._check_science(science)
-        self._check_science_completeness(science_completeness, adaptive)
+        science_completeness = self._check_science_completeness(
+            science, science_completeness, adaptive
+        )
         a_grid = (
             _adaptive_grid(a_grid) if adaptive else np.asarray(a_grid, dtype=np.float64)
         )

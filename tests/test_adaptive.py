@@ -351,6 +351,45 @@ class TestCompletenessInput:
             with pytest.raises(ValueError, match="must be a CompletenessModel"):
                 evaluate(adaptive=True, science_completeness="fit")
 
+    def test_science_bands(self, population_model):
+        """The completeness is that of the science bands, which is checked even
+        without usable sources."""
+        model, rng = population_model
+        phot, _ = _draw_population(rng, 1000)
+        shallow = CompletenessModel.from_parameters(BAND_NAMES, M50 - 1, WIDTH)
+        empty = Photometry(
+            {b: [np.nan] for b in BAND_NAMES},
+            {b: [0.05] for b in BAND_NAMES},
+            EXTINCTION,
+        )
+        one_band = CompletenessModel.from_parameters(("J",), M50[:1], WIDTH[:1])
+        for science in (phot, empty):
+            with pytest.raises(ValueError, match="do not match the science"):
+                model.posterior(science, adaptive=True, science_completeness=one_band)
+            with pytest.raises(ValueError, match="do not match the science"):
+                model.posterior_grid(
+                    science,
+                    np.arange(3.0),
+                    adaptive=True,
+                    science_completeness=one_band,
+                )
+        # With another name for one band, its completeness has that name too
+        names = ("J", "H", "K")
+        renamed = Photometry(
+            dict(zip(names, phot.magnitudes.T, strict=True)),
+            dict(zip(names, phot.magnitude_errors.T, strict=True)),
+            dict(zip(names, EXTINCTION.values(), strict=True)),
+        )
+        other = CompletenessModel.from_parameters(names, M50 - 1, WIDTH)
+        with pytest.warns(UserWarning, match="differ from model"):
+            estimate = model.posterior(
+                renamed, adaptive=True, science_completeness=other
+            )
+        np.testing.assert_array_equal(
+            estimate.mean(),
+            model.posterior(phot, adaptive=True, science_completeness=shallow).mean(),
+        )
+
     def test_color_input(self, rng):
         from pnicer import Colors
 
