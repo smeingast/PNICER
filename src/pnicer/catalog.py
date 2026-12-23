@@ -72,6 +72,9 @@ class ExtinctionCatalog:
         nicest: bool = False,
         alpha: float = 1 / 3,
         nicest_k: float = 1.0,
+        clip: str | None = "legacy",
+        clip_sigma: float = 3.0,
+        clip_side: str | None = None,
         **kwargs,
     ) -> ExtinctionMap:
         """Build a smoothed extinction map from the catalog.
@@ -104,6 +107,23 @@ class ExtinctionCatalog:
             legacy implementation used the maximum of the feature reddening
             vector instead, which made the correction depend on the input
             type (0.95 for the 2017 color-based setup).
+        clip : str, optional
+            Outlier rejection per pixel, before the NICEST weighting.
+            "legacy": distance from the inverse-variance weighted mean above
+            `clip_sigma` times the unweighted standard deviation. A single
+            precise foreground star can then reject all background stars,
+            and the rare stars seen through dense substructure are lost.
+            "robust": distance from the kernel-weighted median, in units of
+            each source's own error combined with the excess scatter of the
+            pixel (from the median absolute deviation). None: no clipping.
+        clip_sigma : float
+            Clipping threshold.
+        clip_side : str, optional
+            Reject outliers on "both" sides, or only at "low" or "high"
+            extinction. Defaults to "low" for robust clipping with NICEST,
+            whose correction relies on the rare high-extinction sources, and
+            to "both" otherwise. High outliers such as young stars must then
+            be removed from the catalog beforehand.
         **kwargs
             Additional WCS options (e.g. ``proj_code="TAN"``).
 
@@ -127,6 +147,9 @@ class ExtinctionCatalog:
             nicest=nicest,
             alpha=alpha,
             nicest_k=nicest_k,
+            clip=clip,
+            clip_sigma=clip_sigma,
+            clip_side=clip_side,
             **kwargs,
         )
 
